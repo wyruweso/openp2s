@@ -283,7 +283,7 @@ Section: net
 Priority: optional
 Architecture: $ARCH
 Depends: $DEPENDS
-Recommends: sudo, xdg-utils
+Recommends: sudo, xdg-utils, libsecret-tools
 Installed-Size: $INSTALLED_KB
 Maintainer: wyruweso <tseluiko.m@gmail.com>
 Homepage: https://github.com/wyruweso/openp2s

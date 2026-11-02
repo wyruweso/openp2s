@@ -269,7 +269,7 @@ export async function authStatusCommand(options: AuthStatusOptions = {}): Promis
     return 0;
   }
 
-  ui.heading(`Cached Entra sessions (${context.paths.cacheDir})`);
+  ui.heading(`Cached Entra sessions (${(await store.location?.()) ?? context.paths.cacheDir})`);
 
   for (const key of keys) {
     const summary = await summariseCache(store, key);
