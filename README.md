@@ -56,6 +56,19 @@ sudo apt install ./openp2s_*_amd64.deb
 
 This installs `openp2s`, its OpenVPN build, and a man page.
 
+### Arch Linux (AUR)
+
+[`openp2s-bin`](https://aur.archlinux.org/packages/openp2s-bin) is available in
+the Arch User Repository (community-maintained):
+
+```bash
+paru -S openp2s-bin
+# or
+yay -S openp2s-bin
+```
+
+Or build it directly with `makepkg -si` from a clone of the AUR repository.
+
 ### Portable bundle
 
 For manual installation, or to run without installing a package:
@@ -146,6 +159,13 @@ openp2s auth clear --all                # forget every cached session
 Azure P2S profiles may specify private DNS servers and search domains. OpenP2S
 applies them **only to the VPN interface and only for those domains**, so your
 ordinary browsing does not go through your employer's resolver.
+
+The gateway also pushes the virtual network's DNS servers when the tunnel comes
+up, as it does for the Azure VPN Client. OpenP2S adds them after the profile's
+own, so a profile whose servers have gone stale, or that names none, still gets
+working resolvers. Pushed servers never widen which names go to the VPN: that
+is still only the profile's suffixes and `--dns-domain`. `openp2s probe` shows
+what the gateway pushes.
 
 This matters for Azure Virtual Desktop and Private Link, where public DNS
 returns an endpoint that is then refused — a failure that looks like a broken
