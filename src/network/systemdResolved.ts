@@ -44,6 +44,20 @@ export class SystemdResolvedConfigurator implements DnsConfigurator {
   }
 
   private async resolvectlRun(args: readonly string[]): Promise<void> {
+    // As the user first: a polkit rule can allow it, and a reconnect may come when
+    // nobody is there to give sudo a password. Refusal is normal, and so is systemd
+    // before 256 rejecting the option, which keeps a desktop from asking each time.
+    if (!this.elevator.isRoot) {
+      try {
+        const direct = await this.runner.run(this.resolvectl, ['--no-ask-password', ...args], {
+          timeoutMs: 15_000,
+        });
+        if (direct.code === 0) return;
+      } catch {
+        // Treated the same as a refusal.
+      }
+    }
+
     const plan = this.elevator.plan(this.resolvectl, args);
     await this.runner.run(plan.command, plan.args, { check: true, timeoutMs: 15_000 });
   }
