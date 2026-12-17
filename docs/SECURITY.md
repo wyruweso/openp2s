@@ -33,6 +33,9 @@ reboot. Remove it with `openp2s auth clear`.
 - `file` (the default): the `0600` file.
 - `keyring`: the system keyring, such as GNOME Keyring or KWallet. If none is
   available, OpenP2S stops rather than write the file.
+- `systemd-creds`: a file encrypted with `systemd-creds --user`, for a machine
+  with no desktop. The key is bound to your user and the machine, so a copy of the
+  file is useless elsewhere. It needs systemd 256 or later.
 - `memory`: nothing is kept, and every connect signs in again.
 
 Set it for every `openp2s` command, for example in your shell profile, so that
@@ -164,7 +167,8 @@ does not defend against code already running as you.
 By default the token cache is a `0600` file that is not encrypted at rest, so it
 is readable by anything that can read your home directory — including a backup of
 it. With `OPENP2S_TOKEN_STORE=keyring` it is encrypted at rest instead, but while
-the keyring is unlocked, code running as you can still ask for it.
+the keyring is unlocked, code running as you can still ask for it. The same goes
+for `systemd-creds`, which protects a copied disk or backup, not a live account.
 
 ## Reporting vulnerabilities
 

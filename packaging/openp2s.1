@@ -194,11 +194,15 @@ Where the token cache is kept:
 .B file
 (the default),
 .B keyring
-(the system keyring; stop if there is none)
+(the system keyring; stop if there is none),
+.B systemd-creds
+(the same directory, encrypted by
+.BR systemd-creds (1)
+for this user and machine)
 or
 .B memory
-(nothing kept; sign in on every connect). An existing session is moved from the
-file to the keyring on first use.
+(nothing kept; sign in on every connect). An existing session is moved out of
+the plaintext file on first use.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -227,4 +231,5 @@ returns 5 when teardown left something behind, and keeps the session record so
 the attempt can be repeated.
 .SH SEE ALSO
 .BR openvpn (8),
-.BR resolvectl (1)
+.BR resolvectl (1),
+.BR systemd-creds (1)

@@ -202,8 +202,8 @@ openp2s auth clear --all                # forget every cached session
 ```
 
 The session is cached in a file only you can read. To keep it in the system
-keyring instead, set `OPENP2S_TOKEN_STORE=keyring` — see
-[docs/SECURITY.md](docs/SECURITY.md).
+keyring instead, set `OPENP2S_TOKEN_STORE=keyring`, or `systemd-creds` on a
+machine with no desktop — see [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Split DNS
 
