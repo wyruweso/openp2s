@@ -96,6 +96,10 @@ export function buildProgram(): Command {
       'sign-in flow: browser (loopback + PKCE, default) or device-code for a headless machine',
     )
     .option('--scope <scope>', 'override the OAuth scope')
+    .option(
+      '--non-interactive',
+      'never start a sign-in: renew the cached session silently, or exit 6 if a person must sign in',
+    )
     .option('--openvpn-binary <path>', 'override the OpenP2S OpenVPN binary')
     .option(
       '--allow-unsupported-openvpn',
@@ -126,6 +130,7 @@ export function buildProgram(): Command {
           ? { authFlow: parseAuthFlow(options['auth']) }
           : {}),
         ...(typeof options['scope'] === 'string' ? { scope: options['scope'] } : {}),
+        ...(options['nonInteractive'] === true ? { nonInteractive: true } : {}),
         ...(typeof options['openvpnBinary'] === 'string'
           ? { openvpnBinary: options['openvpnBinary'] }
           : {}),
@@ -301,6 +306,10 @@ export function buildProgram(): Command {
       'sign-in flow: browser (loopback + PKCE, default) or device-code for a headless machine',
     )
     .option('--scope <scope>', 'override the OAuth scope')
+    .option(
+      '--no-browser',
+      'print the sign-in URL and the port to forward over SSH instead of opening a browser here',
+    )
     .action(async (profile: string, options: Record<string, unknown>, command: Command) => {
       process.exitCode = await authLoginCommand(profile, {
         ...rootOptions(command),
@@ -310,6 +319,8 @@ export function buildProgram(): Command {
           ? { authFlow: parseAuthFlow(options['auth']) }
           : {}),
         ...(typeof options['scope'] === 'string' ? { scope: options['scope'] } : {}),
+        // commander's --no-browser sets browser:false.
+        ...(options['browser'] === false ? { noBrowser: true } : {}),
       });
     });
 

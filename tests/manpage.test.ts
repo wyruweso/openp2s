@@ -10,7 +10,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { AuthError, NetworkError, OpenP2SError, ProfileError, TunnelError } from '../src/errors.ts';
+import {
+  AuthError,
+  NetworkError,
+  OpenP2SError,
+  ProfileError,
+  SignInRequiredError,
+  TunnelError,
+} from '../src/errors.ts';
 import { resolveCaPath } from '../src/openvpn/ca.ts';
 import { requireCertificateName } from '../src/openvpn/certificateName.ts';
 import { renderOpenVpnConfig } from '../src/openvpn/config.ts';
@@ -151,6 +158,7 @@ describe('documented exit codes match the code', () => {
     const defined = [
       ['ProfileError', new ProfileError('x').exitCode],
       ['AuthError', new AuthError('x').exitCode],
+      ['SignInRequiredError', new SignInRequiredError('x').exitCode],
       ['TunnelError', new TunnelError('x').exitCode],
       ['NetworkError', new NetworkError('x').exitCode],
       ['OpenP2SError', new OpenP2SError('x').exitCode],
@@ -348,5 +356,17 @@ describe('the documented sign-in flows', () => {
 
   it('says sessions are scoped to their flow', () => {
     assert.match(MAN, /scoped to the flow/i);
+  });
+
+  it('says --non-interactive never signs in, and documents both of its failures', () => {
+    assert.match(PROSE, /connect --non-interactive never starts a sign-in/);
+    assert.match(PROSE, /exit status 6 when only a person signing in again can help, and 3/);
+    assert.equal(new SignInRequiredError('x').exitCode, 6);
+    assert.ok(new SignInRequiredError('x') instanceof AuthError);
+  });
+
+  it('describes --no-browser as printing the URL and the port to forward', () => {
+    assert.match(PROSE, /auth login --no-browser is the exception/);
+    assert.match(PROSE, /prints the sign-in URL, the loopback port/);
   });
 });

@@ -53,6 +53,8 @@ export interface ConnectOptions extends GlobalOptions {
   /** Which interactive sign-in flow to use. */
   readonly authFlow?: InteractiveFlow;
   readonly scope?: string;
+  /** Renew the cached session silently or fail; never start a sign-in. */
+  readonly nonInteractive?: boolean;
   readonly openvpnBinary?: string;
   /**
    * Proceed with an OpenVPN whose capabilities cannot be established.
@@ -249,6 +251,7 @@ async function runConnect(
     ...(options.clientId ? { clientId: options.clientId } : {}),
     ...(options.authFlow ? { flow: options.authFlow } : {}),
     ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.nonInteractive ? { nonInteractive: true } : {}),
   });
 
   const connection = new Connection({
