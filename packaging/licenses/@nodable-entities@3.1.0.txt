@@ -1,24 +1,14 @@
-[OpenP2S audited copy — 2026-08-28]
+[OpenP2S audited copy — 2026-12-22]
 
-@nodable/entities@3.0.0 declares "license": "MIT" in its package.json and
-states "## License\n\nMIT" in its README, but ships no licence file: its
-package.json `files` field is ["src", "README.md"], so the LICENSE present in
-the upstream repository (github.com/nodable/val-parsers) is excluded from the
-npm tarball.
-
-The copyright holder below is taken from the licence files that the same
-author ships with the sibling packages in this dependency tree — is-unsafe,
-xml-naming, fast-xml-builder and strnum, all authored by Amit Gupta and all
-carrying the identical notice.
-
-This text is reproduced here so the notice travels with the distributed code,
-as MIT requires. It is not a claim to have obtained the file from the package.
+@nodable/entities@3.1.0 declares "license": "MIT" but ships no licence file. The
+text below, copyright holder included, is the LICENSE in github.com/nodable/val-parsers
+at ac48e7ea591da372be023a481875c747535812b3, the commit npm records for 3.1.0.
 
 ---
 
 MIT License
 
-Copyright (c) 2026 Natural Intelligence
+Copyright (c) 2026 Nodable
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
