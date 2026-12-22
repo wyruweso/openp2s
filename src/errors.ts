@@ -49,6 +49,9 @@ export class AuthError extends OpenP2SError {
   }
 }
 
+/** Entra could not be reached, so it has refused nothing and is worth asking again. */
+export class AuthUnreachableError extends AuthError {}
+
 /** The OpenVPN subprocess failed to start, or exited before connecting. */
 export class TunnelError extends OpenP2SError {
   constructor(message: string, options: Omit<ErrorOptions, 'exitCode'> = {}) {

@@ -32,7 +32,7 @@ import {
   type InteractiveFlow,
   type MsalClient,
 } from '../src/auth/entra.ts';
-import { AuthError } from '../src/errors.ts';
+import { AuthError, AuthUnreachableError } from '../src/errors.ts';
 import { GRAPH_SCOPE, groupCredential } from '../src/auth/groupToken.ts';
 import type { EntraAuthConfig } from '../src/profile/types.ts';
 import { syntheticLongJwt } from './helpers/syntheticToken.ts';
@@ -807,6 +807,23 @@ describe('renewing a credential for a reconnect', () => {
     }
     assert.equal(msal.deviceCodeRequests.length, 0);
     assert.equal(msal.interactiveRequests.length, 0);
+  });
+
+  it('tells an Entra that cannot be reached from one that refuses', async () => {
+    msal.accounts = [ACCOUNT];
+    const failure = async (errorCode: string): Promise<unknown> => {
+      msal.silent = Object.assign(new Error(errorCode), { errorCode });
+      return await authenticator()
+        .acquireTokenSilently(SESSION)
+        .catch((error: unknown) => error);
+    };
+    for (const code of ['network_error', 'temporarily_unavailable']) {
+      assert.ok((await failure(code)) instanceof AuthUnreachableError, code);
+    }
+    for (const code of ['invalid_grant', 'interaction_required']) {
+      const error = await failure(code);
+      assert.ok(error instanceof AuthError && !(error instanceof AuthUnreachableError), code);
+    }
   });
 
   it('only ever asks for the account the session signed in with', async () => {

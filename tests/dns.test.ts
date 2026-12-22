@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  dnsCovers,
   mergeDnsServers,
   privateLinkWarning,
   toRoutingDomain,
@@ -71,6 +72,21 @@ describe('routing domain normalisation', () => {
     // A bare "~" would be a route-only domain matching everything, i.e. the
     // exact global-takeover we are trying to avoid.
     assert.deepEqual(toRoutingDomains(['', '.', '~']), []);
+  });
+});
+
+describe('dnsCovers', () => {
+  const HOST = 'azuregateway-fake-0000.vpn.azure.com';
+
+  it('matches whole labels only', () => {
+    assert.equal(dnsCovers([HOST], ['.vpn.azure.com'], false), true);
+    assert.equal(dnsCovers([HOST], [HOST.toUpperCase()], false), true);
+    assert.equal(dnsCovers([HOST], ['zure.com', 'privatelink.azure.com'], false), false);
+    assert.equal(dnsCovers([HOST], [], false), false);
+  });
+
+  it('covers everything when every query goes to the VPN', () => {
+    assert.equal(dnsCovers([HOST], [], true), true);
   });
 });
 

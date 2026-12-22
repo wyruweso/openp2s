@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { AuthOutcome, SessionCredential, TokenSource } from '../src/auth/entra.ts';
-import { AuthError, NetworkError, TunnelError } from '../src/errors.ts';
+import { AuthError, AuthUnreachableError, NetworkError, TunnelError } from '../src/errors.ts';
 import type { DnsConfigurator } from '../src/network/dns.ts';
 import type { OpenVpnBinary } from '../src/openvpn/binary.ts';
 import { AzureProfileParser } from '../src/profile/parser.ts';
@@ -47,7 +47,7 @@ class FakeTokenSource implements TokenSource {
   silentCalls = 0;
   lastSession: SessionCredential | undefined;
   private readonly outcome: AuthOutcome | Error;
-  private readonly renewal: AuthOutcome | Error;
+  renewal: AuthOutcome | Error;
 
   constructor(outcome: AuthOutcome | Error, renewal: AuthOutcome | Error = outcome) {
     this.outcome = outcome;
@@ -162,6 +162,8 @@ interface BuildOptions {
   readonly inlineCa?: string;
   /** Routing domains passed with --dns-domain. */
   readonly extraDnsDomains?: readonly string[];
+  readonly dnsAllDomains?: boolean;
+  readonly renewalRetry?: { readonly windowMs: number; readonly intervalMs: number };
 }
 
 function build(options: BuildOptions = {}): {
@@ -198,6 +200,8 @@ function build(options: BuildOptions = {}): {
     ...(options.verifyName ? { verifyName: options.verifyName } : {}),
     ...(options.inlineCa ? { inlineCa: options.inlineCa } : {}),
     ...(options.extraDnsDomains ? { extraDnsDomains: options.extraDnsDomains } : {}),
+    ...(options.dnsAllDomains ? { dnsAllDomains: true } : {}),
+    ...(options.renewalRetry ? { renewalRetry: options.renewalRetry } : {}),
     events: { onWarning: (message) => warnings.push(message) },
   });
 
@@ -353,6 +357,50 @@ describe('lifecycle: credential requests on a reconnect', () => {
 
     assert.equal(answers(openVpn.received), 1, 'the old token must not be sent again');
     assert.ok(warnings.some((warning) => /run connect again/.test(warning)));
+
+    openVpn.close();
+    await connection.disconnect();
+  });
+
+  it('asks again while Entra cannot be reached', async () => {
+    const auth = new FakeTokenSource(successOutcome(), new AuthUnreachableError('no network'));
+    const { connection, warnings } = build({
+      auth,
+      renewalRetry: { windowMs: 2_000, intervalMs: 5 },
+    });
+    await connection.connect();
+    const openVpn = await openVpnSide();
+
+    openVpn.ask();
+    await openVpn.until(() => answers(openVpn.received) === 1);
+    openVpn.ask();
+    await openVpn.until(() => auth.silentCalls >= 3);
+    auth.renewal = successOutcome();
+    await openVpn.until(() => answers(openVpn.received) === 2);
+
+    assert.ok(!openVpn.received.includes('signal SIGTERM'));
+    assert.deepEqual(warnings, []);
+
+    openVpn.close();
+    await connection.disconnect();
+  });
+
+  it('gives up on an Entra that stays out of reach', async () => {
+    const auth = new FakeTokenSource(successOutcome(), new AuthUnreachableError('no network'));
+    const { connection, warnings } = build({
+      auth,
+      renewalRetry: { windowMs: 50, intervalMs: 5 },
+    });
+    await connection.connect();
+    const openVpn = await openVpnSide();
+
+    openVpn.ask();
+    await openVpn.until(() => answers(openVpn.received) === 1);
+    openVpn.ask();
+    await openVpn.until(() => openVpn.received.includes('signal SIGTERM'));
+
+    assert.ok(auth.silentCalls > 1);
+    assert.ok(warnings.some((warning) => /no network/.test(warning)));
 
     openVpn.close();
     await connection.disconnect();
@@ -990,6 +1038,11 @@ describe('a tunnel that drops and comes back', () => {
     'Initialization Sequence Completed',
   ];
 
+  const RESTART = 'SIGUSR1[soft,connection-reset] received, process restarting';
+
+  const reconnecting = (): boolean =>
+    /"reconnecting": true/.test(readFileSync(paths.sessionFile, 'utf8'));
+
   /** The reconnect work is event-driven, so wait for what it leaves behind. */
   async function until(predicate: () => boolean): Promise<void> {
     const deadline = Date.now() + 2_000;
@@ -1024,6 +1077,51 @@ describe('a tunnel that drops and comes back', () => {
 
     await connection.disconnect();
     assert.deepEqual(dns.reverted, ['tun1']);
+  });
+
+  it('leaves DNS alone when the interface survived, and records the outage', async () => {
+    const { connection, dns, spawner, warnings } = build();
+    await connection.connect();
+    const before = await new SessionStore(paths.sessionFile).read();
+
+    spawner.process.emitLog([RESTART]);
+    await until(reconnecting);
+    spawner.process.emitLog(['Initialization Sequence Completed']);
+    await until(() => !reconnecting());
+
+    assert.equal(dns.configured.length, 1, 'asking again could need a sudo password');
+    assert.deepEqual(await new SessionStore(paths.sessionFile).read(), before);
+    assert.ok(!warnings.some((warning) => /DNS/.test(warning)));
+
+    await connection.disconnect();
+    assert.deepEqual(dns.reverted, ['tun0']);
+  });
+
+  it('reapplies DNS to an interface replaced by an attempt that then failed', async () => {
+    const { connection, dns, spawner } = build();
+    await connection.connect();
+
+    spawner.process.emitLog([RESTART, 'TUN/TAP device tun0 opened']);
+    spawner.process.emitLog([RESTART, 'Initialization Sequence Completed']);
+    await until(() => dns.configured.length === 2);
+
+    await connection.disconnect();
+  });
+
+  it('keeps the interface, unless its DNS would hide the way back', async () => {
+    const persists = async (options: BuildOptions): Promise<boolean> => {
+      const { connection } = build(options);
+      await connection.connect();
+      const config = readFileSync(paths.configFile, 'utf8');
+      await connection.disconnect();
+      return /^persist-tun$/m.test(config);
+    };
+
+    assert.equal(await persists({}), true);
+    assert.equal(await persists({ dnsAllDomains: true }), false);
+    assert.equal(await persists({ dnsAllDomains: true, skipDns: true }), true);
+    assert.equal(await persists({ extraDnsDomains: ['.Azure.com'] }), false, 'the gateway');
+    assert.equal(await persists({ extraDnsDomains: ['microsoftonline.com'] }), false, 'Entra');
   });
 
   it('warns once per outage, however many retries it takes', async () => {

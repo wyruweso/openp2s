@@ -338,6 +338,15 @@ export async function liveChecks(
     return checks;
   }
 
+  if (record.reconnecting) {
+    checks.push({
+      status: 'fail',
+      label: 'the tunnel dropped and OpenVPN is reconnecting',
+      fix: 'Check your internet connection, or run: openp2s reconnect',
+    });
+    return checks;
+  }
+
   const interfaceName = record.interfaceName;
   if (!interfaceName) {
     checks.push({ status: 'warn', label: 'connected but no interface was recorded' });

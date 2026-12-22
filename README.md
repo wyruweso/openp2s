@@ -266,8 +266,9 @@ connection that died with the network. Reconnect at once from another terminal:
 openp2s reconnect
 ```
 
-Applying split DNS again may ask for your `sudo` password in the terminal that
-runs `connect`.
+If the gateway assigns a new address, or with `--dns-all`, split DNS has to be
+applied again, which may ask for your `sudo` password in the terminal that runs
+`connect`.
 
 To have Linux give up on dead connections after about 100 seconds instead, lower
 `tcp_retries2`. This affects every TCP connection on the machine:

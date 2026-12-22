@@ -21,10 +21,11 @@
  * handlers where there is nobody left to catch anything.
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { AuthOutcome, TokenSource } from '../auth/entra.ts';
 import { groupTokenWarning } from '../auth/groupToken.ts';
 import { RuntimeCredentials, writePrivateFile } from '../auth/runtimeCredentials.ts';
-import { describeError, OpenP2SError, TunnelError } from '../errors.ts';
+import { AuthUnreachableError, describeError, OpenP2SError, TunnelError } from '../errors.ts';
 import { AZURE_USERNAME } from '../openvpn/azureCompat.ts';
 import { ManagementServer, supportsMultilinePassword } from '../openvpn/management.ts';
 import {
@@ -40,7 +41,12 @@ import {
   type ProcessSpawner,
   type TunnelDetails,
 } from '../openvpn/process.ts';
-import { mergeDnsServers, privateLinkWarning, type DnsConfigurator } from '../network/dns.ts';
+import {
+  dnsCovers,
+  mergeDnsServers,
+  privateLinkWarning,
+  type DnsConfigurator,
+} from '../network/dns.ts';
 import type { AzureVpnProfile } from '../profile/types.ts';
 import { ensurePrivateDir, type OpenP2SPaths } from '../platform/paths.ts';
 import type { Elevator } from '../platform/privilege.ts';
@@ -91,6 +97,8 @@ export interface ConnectionOptions {
   readonly useCredentialsFile?: boolean;
   /** Credential size limits reported by the build. */
   readonly credentialLimits?: CredentialLimits;
+  /** How long, and how often, a reconnect asks an Entra it cannot reach. */
+  readonly renewalRetry?: { readonly windowMs: number; readonly intervalMs: number };
   /**
    * Probe mode: run unprivileged, stop once the protocol exchange has gone as
    * far as it can without root, and report the stage reached.
@@ -101,12 +109,17 @@ export interface ConnectionOptions {
   readonly probe?: boolean;
 }
 
+/** Long enough for a laptop to rejoin its network after sleep. */
+const RENEWAL_RETRY = { windowMs: 60_000, intervalMs: 5_000 };
+
 /** What the connection actually brought up, for teardown to undo. */
 interface EstablishedState {
   credentialsPath?: string;
   managementSocketPath?: string;
   configPath?: string;
   interfaceName?: string;
+  /** The link DNS was applied to; see TunnelDetails.linkGeneration. */
+  dnsLinkGeneration?: number;
   dnsConfigured: boolean;
 }
 
@@ -119,6 +132,7 @@ export class Connection {
   private cleaning: Promise<void> | undefined;
   private pendingReconnect: TunnelDetails | undefined;
   private handlingReconnect = false;
+  private sessionUpdates: Promise<unknown> = Promise.resolve();
   private readonly established: EstablishedState = { dnsConfigured: false };
   /** Set when a teardown could not finish; the caller must not forget us. */
   private teardownIncomplete = false;
@@ -214,11 +228,13 @@ export class Connection {
         socketPath: paths.managementSocket,
         credentials: { username: AZURE_USERNAME, password: outcome.accessToken },
         refreshPassword: () => this.currentToken(outcome),
-        onRefreshFailed: (error) =>
+        onRefreshFailed: (error) => {
+          if (this.cleaning) return;
           events?.onWarning?.(
             `could not get a current Entra token to reconnect with: ${describeError(error)}. ` +
               'Stopping OpenVPN; run connect again.',
-          ),
+          );
+        },
         ...(events?.onLogLine ? { onDebug: events.onLogLine } : {}),
       });
       await server.start();
@@ -249,7 +265,7 @@ export class Connection {
       // Probe mode is enforced in the config, not by the privilege level:
       // `dev null` + route-noexec + ifconfig-noexec, so the run cannot alter
       // the host even under sudo. See RenderOptions.probe.
-      ...(this.options.probe ? { probe: true } : {}),
+      ...(this.options.probe ? { probe: true } : { keepLink: this.canKeepLink() }),
     });
     await writePrivateFile(paths.configFile, config);
     this.established.configPath = paths.configFile;
@@ -321,6 +337,9 @@ export class Connection {
 
     tunnel.on('restarting', () => {
       events?.onWarning?.('the tunnel dropped; OpenVPN is reconnecting');
+      this.updateSession({ reconnecting: true }).catch((error: unknown) =>
+        events?.onLogLine?.(`could not update the session record: ${describeError(error)}`),
+      );
     });
     tunnel.on('reconnected', (current) => {
       this.queueReconnect(current);
@@ -329,13 +348,31 @@ export class Connection {
     return record;
   }
 
+  /** Routing domains for the VPN's resolvers, apart from `~.`. */
+  private get routedDomains(): string[] {
+    return [...this.options.profile.dnsSuffixes, ...(this.options.extraDnsDomains ?? [])];
+  }
+
+  /**
+   * Whether the interface can stay up while OpenVPN reconnects.
+   *
+   * Its DNS stays with it, and those resolvers are behind the tunnel that is
+   * down. If they were also the ones asked for the gateway or for Entra, the
+   * tunnel could never come back.
+   */
+  private canKeepLink(): boolean {
+    const { profile, skipDns, dnsAllDomains } = this.options;
+    const needed = [...profile.gateways, new URL(profile.auth.authority).hostname];
+    return Boolean(skipDns) || !dnsCovers(needed, this.routedDomains, dnsAllDomains ?? false);
+  }
+
   /**
    * Point the tunnel's link at the VPN's DNS: the profile's servers, then the
    * ones the gateway pushed. Returns the servers applied, or none.
    *
-   * Called again after every reconnect: OpenVPN recreates the tun device then,
-   * and systemd-resolved forgets what it knew about the old one. The gateway
-   * sends a fresh PUSH_REPLY with it, so its servers are read again too.
+   * Called again when a reconnect came back with a new tun device, because
+   * systemd-resolved forgets what it knew about the old one. The gateway sends
+   * a fresh PUSH_REPLY with it, so its servers are read again too.
    */
   private async applyDns(details: TunnelDetails): Promise<readonly string[]> {
     const { profile, events } = this.options;
@@ -365,8 +402,8 @@ export class Connection {
       return [];
     }
 
-    const interfaceName = details.interfaceName;
-    const domains = [...profile.dnsSuffixes, ...(this.options.extraDnsDomains ?? [])];
+    const { interfaceName, linkGeneration } = details;
+    const domains = this.routedDomains;
 
     const warning = privateLinkWarning(servers, domains, this.options.dnsAllDomains ?? false);
     if (warning) events?.onWarning?.(warning);
@@ -376,21 +413,17 @@ export class Connection {
     });
     this.established.dnsConfigured = true;
     this.established.interfaceName = interfaceName;
+    this.established.dnsLinkGeneration = linkGeneration;
     events?.onDnsConfigured?.(servers, profile.dnsSuffixes);
     return servers;
   }
 
   /** What the session record says about DNS, given the servers applied. */
   private dnsFields(servers: readonly string[]): Pick<SessionRecord, 'dnsServers' | 'dnsDomains'> {
-    const { profile, dnsAllDomains, extraDnsDomains } = this.options;
     const applied = servers.length > 0;
     return {
       dnsServers: [...servers],
-      dnsDomains: applied
-        ? dnsAllDomains
-          ? ['.']
-          : [...profile.dnsSuffixes, ...(extraDnsDomains ?? [])]
-        : [],
+      dnsDomains: applied ? (this.options.dnsAllDomains ? ['.'] : this.routedDomains) : [],
     };
   }
 
@@ -401,13 +434,19 @@ export class Connection {
    * it. A record that has gone must not come back, and a stamped one must keep
    * its stamp. The stamp could still land between this read and write, because
    * nothing locks the file across processes, but the window is very small.
+   *
+   * One at a time, so a drop and the reconnect after it cannot swap places.
    */
-  private async updateSession(changes: Partial<SessionRecord>): Promise<boolean> {
-    if (this.cleaning) return false;
-    const current = await this.session.read();
-    if (!current || current.disconnectRequestedAt) return false;
-    await this.session.write({ ...current, ...changes });
-    return true;
+  private updateSession(changes: Partial<SessionRecord>): Promise<boolean> {
+    const update = this.sessionUpdates.then(async () => {
+      if (this.cleaning) return false;
+      const current = await this.session.read();
+      if (!current || current.disconnectRequestedAt) return false;
+      await this.session.write({ ...current, ...changes });
+      return true;
+    });
+    this.sessionUpdates = update.catch(() => undefined);
+    return update;
   }
 
   /**
@@ -450,6 +489,7 @@ export class Connection {
         interfaceName: details.interfaceName,
         assignedAddress: details.assignedAddress,
         pushedRoutes: details.pushedRoutes,
+        reconnecting: undefined,
       });
       if (!updated) return;
     } catch (error) {
@@ -457,6 +497,12 @@ export class Connection {
       events?.onWarning?.(
         `the tunnel reconnected but the session record could not be updated: ${describeError(error)}`,
       );
+    }
+
+    const { dnsConfigured, dnsLinkGeneration } = this.established;
+    if (dnsConfigured && dnsLinkGeneration === details.linkGeneration) {
+      events?.onReconnected?.(details);
+      return;
     }
 
     // The old link has gone, and resolved dropped its settings with it. Until DNS
@@ -501,12 +547,24 @@ export class Connection {
    * A token for a reconnect. Same checks as the first, and never signs in.
    *
    * It keeps the account and kind of credential the session started with. If it
-   * cannot, this rejects and OpenVPN stops.
+   * cannot, this rejects and OpenVPN stops. An Entra that cannot be reached is
+   * asked again for a while first: the network is often not back yet either.
    */
   private async currentToken(session: AuthOutcome): Promise<string> {
-    const outcome = await this.options.authenticator.acquireTokenSilently(session);
-    assertTokenFits(outcome.accessToken, this.options.credentialLimits);
-    return outcome.accessToken;
+    const { windowMs, intervalMs } = this.options.renewalRetry ?? RENEWAL_RETRY;
+    const deadline = Date.now() + windowMs;
+    for (;;) {
+      try {
+        const outcome = await this.options.authenticator.acquireTokenSilently(session);
+        assertTokenFits(outcome.accessToken, this.options.credentialLimits);
+        return outcome.accessToken;
+      } catch (error) {
+        const retry = error instanceof AuthUnreachableError && Date.now() < deadline;
+        if (!retry || this.cleaning) throw error;
+        this.options.events?.onLogLine?.(`${describeError(error)}; trying again`);
+      }
+      await sleep(intervalMs, undefined, { ref: false });
+    }
   }
 
   /**

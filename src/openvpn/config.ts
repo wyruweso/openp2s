@@ -89,6 +89,11 @@ export interface RenderOptions {
    */
   readonly verifyName?: string | undefined;
   /**
+   * Keep the interface, with its routes and DNS, while OpenVPN reconnects.
+   * Not when that DNS is needed to find the way back: see dnsCovers().
+   */
+  readonly keepLink?: boolean;
+  /**
    * Probe mode: `dev null`, `route-noexec`, `ifconfig-noexec`, so the run
    * cannot touch the host whatever uid it has. Everything a probe measures is
    * on the control channel and is unaffected.
@@ -148,6 +153,7 @@ export function renderOpenVpnConfig(options: RenderOptions): string {
     ...profile.gateways.map((gateway) => `remote ${gateway} ${profile.port}`),
     'nobind',
     'resolv-retry infinite',
+    ...(options.keepLink ? ['persist-tun'] : []),
     '',
     '# Require the peer certificate to carry the TLS server extended key',
     options.inlineCa
