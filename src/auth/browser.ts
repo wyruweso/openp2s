@@ -44,16 +44,29 @@ export function validateAuthenticationUrl(value: string): URL {
   return parsed;
 }
 
-/** xdg-open covers any freedesktop desktop; the rest are for those without. */
-const OPENERS: ReadonlyArray<{
+interface Opener {
   readonly command: string;
   readonly args: (url: string) => string[];
-}> = [
+}
+
+/** xdg-open covers any freedesktop desktop; the rest are for those without. */
+const OPENERS: readonly Opener[] = [
   { command: 'xdg-open', args: (url) => [url] },
   { command: 'gio', args: (url) => ['open', url] },
   { command: 'x-www-browser', args: (url) => [url] },
   { command: 'sensible-browser', args: (url) => [url] },
 ];
+
+/** Splits into words and removes quotes, without a shell. */
+function splitCommand(command: string): string[] {
+  const words = command.match(/(?:[^\s"']|"[^"]*"|'[^']*')+/g) ?? [];
+  return words.map((word) => word.replace(/"([^"]*)"|'([^']*)'/g, '$1$2'));
+}
+
+function preferredOpener(browser: string): Opener[] {
+  const [command, ...args] = splitCommand(browser);
+  return command ? [{ command, args: (url) => [...args, url] }] : [];
+}
 
 /** The slice of a spawned child used here, so tests can supply one. */
 export interface OpenerProcess {
@@ -80,6 +93,8 @@ const spawnOpener: Spawner = (command, args) =>
 export const OPENER_SETTLE_MS = 400;
 
 export interface OpenOptions {
+  /** A command to try first, as in $BROWSER. */
+  readonly browser?: string | undefined;
   readonly spawner?: Spawner;
   readonly settleMs?: number;
 }
@@ -133,7 +148,7 @@ export async function openInBrowser(url: string, options: OpenOptions = {}): Pro
   const spawner = options.spawner ?? spawnOpener;
   const settleMs = options.settleMs ?? OPENER_SETTLE_MS;
 
-  for (const opener of OPENERS) {
+  for (const opener of [...preferredOpener(options.browser ?? ''), ...OPENERS]) {
     if (await tryOpener(spawner, opener.command, opener.args(validated.href), settleMs)) return;
   }
 

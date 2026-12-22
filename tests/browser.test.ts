@@ -231,6 +231,48 @@ describe('openInBrowser', () => {
     assert.ok(OPENER_SETTLE_MS >= 300, `settle window is only ${OPENER_SETTLE_MS}ms`);
   });
 
+  it('tries the requested browser first, with the URL appended', async () => {
+    const calls: string[][] = [];
+    const spawner = fakeSpawner({ 'microsoft-edge': 'opens' });
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: `microsoft-edge --profile-directory="Profile 1" --class 'My VPN'`,
+      spawner: (command, args) => {
+        calls.push([command, ...args]);
+        return spawner(command, args);
+      },
+    });
+
+    assert.deepEqual(calls, [
+      ['microsoft-edge', '--profile-directory=Profile 1', '--class', 'My VPN', URL_TO_OPEN],
+    ]);
+  });
+
+  it('falls back when the requested browser cannot open the URL', async () => {
+    for (const behaviour of ['missing', { exitCode: 1 }] as const) {
+      const attempts: string[] = [];
+      await openInBrowser(URL_TO_OPEN, {
+        ...SETTLE,
+        browser: 'my-browser',
+        spawner: fakeSpawner({ 'my-browser': behaviour, 'xdg-open': 'opens' }, attempts),
+      });
+      assert.deepEqual(
+        attempts.map((attempt) => attempt.split(' ')[0]),
+        ['my-browser', 'xdg-open'],
+      );
+    }
+  });
+
+  it('ignores an empty browser setting', async () => {
+    const attempts: string[] = [];
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: '  ',
+      spawner: fakeSpawner({ 'xdg-open': 'opens' }, attempts),
+    });
+    assert.equal(attempts[0], `xdg-open ${URL_TO_OPEN}`);
+  });
+
   it('passes the URL through gio as a subcommand argument', async () => {
     const attempts: string[] = [];
     await openInBrowser(URL_TO_OPEN, {
