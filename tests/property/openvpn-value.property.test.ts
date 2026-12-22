@@ -15,7 +15,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { OpenP2SError } from '../../src/errors.ts';
 import { openVpnValue } from '../../src/openvpn/config.ts';
 
@@ -90,8 +90,8 @@ function render(input: string): string | undefined {
 }
 
 describe('openVpnValue: properties', () => {
-  it('escapes losslessly: every accepted value reads back unchanged', () => {
-    fc.assert(
+  it('escapes losslessly: every accepted value reads back unchanged', async () => {
+    await fc.assert(
       fc.property(configValue, (input) => {
         const rendered = render(input);
         if (rendered !== undefined) {
@@ -101,8 +101,8 @@ describe('openVpnValue: properties', () => {
     );
   });
 
-  it('keeps every accepted value on the single line of its directive', () => {
-    fc.assert(
+  it('keeps every accepted value on the single line of its directive', async () => {
+    await fc.assert(
       fc.property(configValue, (input) => {
         const rendered = render(input);
         if (rendered !== undefined) {
@@ -114,8 +114,8 @@ describe('openVpnValue: properties', () => {
     );
   });
 
-  it('rejects a control character wherever it appears', () => {
-    fc.assert(
+  it('rejects a control character wherever it appears', async () => {
+    await fc.assert(
       fc.property(
         configValue,
         fc.constantFrom(...CONTROL),
