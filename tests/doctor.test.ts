@@ -258,6 +258,14 @@ const HEALTHY_STATUS = `Link 5 (tun0)
         DNS Domain: ~wvd.microsoft.com
      Default Route: no`;
 
+/** Older systemd, Ubuntu 24.04's 255 among them: a flag, and no line of its own. */
+const PROTOCOLS_ONLY_STATUS = `Link 5 (tun0)
+    Current Scopes: DNS
+         Protocols: -DefaultRoute +LLMNR -mDNS -DNSOverTLS
+                    DNSSEC=no/unsupported
+       DNS Servers: 10.10.0.4
+        DNS Domain: ~wvd.microsoft.com`;
+
 describe('doctor: live DNS checks', () => {
   it('passes a correctly configured link', async () => {
     const { context } = liveContext({ interfaceExists: true, status: HEALTHY_STATUS });
@@ -361,6 +369,35 @@ describe('doctor: live DNS checks', () => {
     );
     assert.equal(result.status, 'warn');
     assert.match(result.fix ?? '', /resolvectl default-route tun0 no/);
+  });
+
+  it('reads the DefaultRoute flag where systemd prints no Default Route line', async () => {
+    await writeLiveSession({});
+
+    const off = liveContext({ interfaceExists: true, status: PROTOCOLS_ONLY_STATUS });
+    const healthy = await liveChecks(off.context, undefined, undefined);
+    assert.equal(check(healthy, /not eligible as the default DNS route/).status, 'ok');
+    assert.ok(!healthy.some((entry) => entry.status === 'warn'));
+
+    const on = liveContext({
+      interfaceExists: true,
+      status: PROTOCOLS_ONLY_STATUS.replace('-DefaultRoute', '+DefaultRoute'),
+    });
+    const eligible = await liveChecks(on.context, undefined, undefined);
+    assert.equal(check(eligible, /is eligible as the default/).status, 'warn');
+  });
+
+  it('says it cannot tell, without suggesting a fault, when neither is printed', async () => {
+    const { context } = liveContext({
+      interfaceExists: true,
+      status: PROTOCOLS_ONLY_STATUS.replace('-DefaultRoute ', ''),
+    });
+    await writeLiveSession({});
+
+    const result = check(await liveChecks(context, undefined, undefined), /default DNS route/);
+    assert.equal(result.status, 'skip');
+    assert.match(result.label, /could not tell/);
+    assert.equal(result.fix, undefined);
   });
 });
 

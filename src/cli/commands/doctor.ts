@@ -113,6 +113,24 @@ export function parseResolvectlField(status: string, label: string): string[] {
   return values;
 }
 
+/**
+ * Whether resolvectl says a link is eligible as the default DNS route.
+ *
+ * Recent systemd prints a "Default Route:" line. Older versions, including the
+ * one in Ubuntu 24.04, only have the DefaultRoute flag among the protocols.
+ * Undefined when neither is there, which says nothing about the link.
+ */
+function defaultRouteOf(status: string): boolean | undefined {
+  const line = parseResolvectlField(status, 'Default Route')[0]?.toLowerCase();
+  if (line === 'yes') return true;
+  if (line === 'no') return false;
+
+  const protocols = parseResolvectlField(status, 'Protocols');
+  if (protocols.includes('+DefaultRoute')) return true;
+  if (protocols.includes('-DefaultRoute')) return false;
+  return undefined;
+}
+
 /** Is this interface present on the system? */
 async function interfaceExists(
   context: CommandContext,
@@ -485,7 +503,7 @@ export async function liveChecks(
   }
 
   // ---- scope: ~. and DefaultRoute are different things -------------------
-  const defaultRoute = parseResolvectlField(status, 'Default Route')[0]?.toLowerCase();
+  const defaultRoute = defaultRouteOf(status);
 
   if (routesEverything) {
     // `~.` makes this link preferred for every name not claimed by a more
@@ -498,7 +516,13 @@ export async function liveChecks(
         ? {}
         : { fix: 'Reconnect without --dns-all to restrict the VPN to the profile suffixes.' }),
     });
-  } else if (defaultRoute === 'no') {
+  } else if (defaultRoute === undefined) {
+    checks.push({
+      status: 'skip',
+      label: 'could not tell whether the VPN is eligible as the default DNS route',
+      detail: 'this version of resolvectl does not say',
+    });
+  } else if (!defaultRoute) {
     checks.push({
       status: 'ok',
       label: 'the VPN is not eligible as the default DNS route',
@@ -507,7 +531,6 @@ export async function liveChecks(
     checks.push({
       status: 'warn',
       label: 'the VPN interface is eligible as the default DNS route',
-      detail: `Default Route: ${defaultRoute ?? 'unknown'}`,
       fix:
         'Names matching no other routing domain may go to the VPN resolvers.\n' +
         `    Fix: sudo resolvectl default-route ${interfaceName} no`,
