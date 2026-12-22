@@ -22,8 +22,10 @@ import {
   type OpenVpnBinary,
 } from '../../openvpn/binary.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
-import { toRoutingDomain } from '../../network/dns.ts';
+import { answersPrivately, toRoutingDomain } from '../../network/dns.ts';
+import { describeError } from '../../errors.ts';
 import type { CommandRunner } from '../../platform/exec.ts';
+import type { Elevator } from '../../platform/privilege.ts';
 import { isProcessAlive } from '../../platform/session.ts';
 import type { AzureVpnProfile } from '../../profile/types.ts';
 import { createContext, loadProfile, type CommandContext, type GlobalOptions } from '../context.ts';
@@ -181,6 +183,9 @@ async function environmentChecks(
   } else {
     // Only a failure when something actually needs it: a profile with no DNS
     // servers, or --no-dns, connects perfectly well without it.
+    const enable =
+      'sudo systemctl enable --now systemd-resolved\n' +
+      '    On Debian, install it first: sudo apt install systemd-resolved';
     checks.push({
       status: dnsRequired === true ? 'fail' : 'warn',
       label: 'systemd-resolved is not active',
@@ -190,7 +195,7 @@ async function environmentChecks(
         dnsRequired === true
           ? 'Enable it, or connect with --no-dns and accept that private names\n' +
             '    may resolve through your public resolver:\n' +
-            '    sudo systemctl enable --now systemd-resolved'
+            `    ${enable}`
           : 'Needed only for profiles that supply DNS servers.',
     });
   }
@@ -205,6 +210,7 @@ async function environmentChecks(
         },
   );
 
+  checks.push(privilegeCheck(context.elevator));
   checks.push(caCheck(options.ca, gateways));
 
   checks.push(
@@ -212,6 +218,22 @@ async function environmentChecks(
   );
 
   return checks;
+}
+
+/** Whether `connect` could start OpenVPN with the one capability it needs. */
+export function privilegeCheck(elevator: Elevator): Check {
+  if (elevator.isRoot) return { status: 'ok', label: 'running as root' };
+  try {
+    elevator.requireHelpers();
+    return { status: 'ok', label: 'sudo and setpriv are available' };
+  } catch (error) {
+    return {
+      status: 'fail',
+      label: 'OpenVPN cannot be given the privilege it needs',
+      detail: describeError(error),
+      fix: 'Install sudo and util-linux, which provides setpriv.',
+    };
+  }
 }
 
 export async function binaryCheck(
@@ -519,7 +541,7 @@ export async function liveChecks(
         { timeoutMs: 8_000, env: { LC_ALL: 'C' } },
       );
       const answer = result.stdout.trim().split('\n')[0] ?? '';
-      const isPrivate = /\b(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(answer);
+      const isPrivate = answersPrivately(result.stdout);
       checks.push({
         status: result.code === 0 && isPrivate ? 'ok' : 'warn',
         label: `${dnsProbe} resolves through the VPN`,

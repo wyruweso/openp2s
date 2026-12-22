@@ -229,6 +229,7 @@ async function runConnect(
         'would resolve through your public resolver, which is what breaks Azure\n' +
         'Private Link.\n\n' +
         'Start it:      sudo systemctl enable --now systemd-resolved\n' +
+        'On Debian, install it first:  sudo apt install systemd-resolved\n' +
         'Or connect without DNS configuration:  openp2s connect <profile> --no-dns',
     });
   }
