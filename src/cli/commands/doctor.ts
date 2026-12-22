@@ -22,7 +22,8 @@ import {
   type OpenVpnBinary,
 } from '../../openvpn/binary.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
-import { answersPrivately, toRoutingDomain } from '../../network/dns.ts';
+import { toRoutingDomain } from '../../network/dns.ts';
+import { answersPrivately } from '../../network/privateRanges.ts';
 import { describeError } from '../../errors.ts';
 import type { CommandRunner } from '../../platform/exec.ts';
 import type { Elevator } from '../../platform/privilege.ts';

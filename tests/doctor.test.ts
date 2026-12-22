@@ -25,7 +25,7 @@ import {
 } from '../src/cli/commands/doctor.ts';
 import type { CommandContext } from '../src/cli/context.ts';
 import { Ui } from '../src/cli/ui.ts';
-import { answersPrivately } from '../src/network/dns.ts';
+import { answersPrivately } from '../src/network/privateRanges.ts';
 import { RecordingCommandRunner, type CommandResult } from '../src/platform/exec.ts';
 import { processStartTime } from '../src/platform/lock.ts';
 import { resolvePaths } from '../src/platform/paths.ts';
