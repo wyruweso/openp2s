@@ -19,6 +19,7 @@ import { requireCertificateName } from '../../openvpn/certificateName.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
 import { ConnectionLock } from '../../platform/lock.ts';
 import { ensurePrivateDir } from '../../platform/paths.ts';
+import type { SessionRecord } from '../../platform/session.ts';
 import { Connection } from '../connection.ts';
 import {
   createAuthenticator,
@@ -102,9 +103,9 @@ export async function connectCommand(
 
   if (!acquisition.acquired) {
     const existing = await context.session.read();
-    const where = existing ? ` to ${existing.gateway}` : '';
     const since = acquisition.heldBy ? ` since ${acquisition.heldBy.acquiredAt}` : '';
-    throw new OpenP2SError(`already connected${where}${since}`, {
+    const what = existing ? `already connected to ${existing.gateway}` : 'already connecting';
+    throw new OpenP2SError(`${what}${since}`, {
       hint: 'Run: openp2s disconnect',
     });
   }
@@ -297,27 +298,27 @@ async function runConnect(
 
   // Signal handling is installed before connect() so that Ctrl+C during the
   // device-code wait tears down just as cleanly as Ctrl+C once connected.
-  let shuttingDown = false;
-  const shutdown = (signal: NodeJS.Signals): void => {
-    if (shuttingDown) return;
-    shuttingDown = true;
+  let stopping: Promise<number> | undefined;
+  const stop = async (signal: NodeJS.Signals): Promise<number> => {
     ui.line();
     ui.line(`Received ${signal}, disconnecting...`);
-    void connection
-      .disconnect()
-      .then(() => {
-        lock.release();
-        if (connection.hasResidue) {
-          reportResidue(ui);
-          process.exit(TEARDOWN_INCOMPLETE_EXIT);
-        }
-        ui.ok('Disconnected');
-        process.exit(0);
-      })
-      .catch(() => {
-        lock.release();
-        process.exit(1);
-      });
+    await connection.disconnect();
+    lock.release();
+    if (connection.hasResidue) {
+      reportResidue(ui);
+      return TEARDOWN_INCOMPLETE_EXIT;
+    }
+    ui.ok('Disconnected');
+    return 0;
+  };
+  const shutdown = (signal: NodeJS.Signals): void => {
+    if (stopping) return;
+    stopping = stop(signal).catch(() => {
+      lock.release();
+      return 1;
+    });
+    // A sign-in still waiting for the user would otherwise keep us alive.
+    void stopping.then((code) => process.exit(code));
   };
 
   process.once('SIGINT', shutdown);
@@ -326,7 +327,14 @@ async function runConnect(
   // Sent by `openp2s reconnect`.
   process.on('SIGUSR2', () => connection.requestReconnect());
 
-  const record = await connection.connect();
+  let record: SessionRecord;
+  try {
+    record = await connection.connect();
+  } catch (error) {
+    // Stopping OpenVPN makes connect() fail too; that is not worth reporting.
+    if (stopping) return await stopping;
+    throw error;
+  }
 
   ui.line();
   ui.heading('Connected');
@@ -346,9 +354,7 @@ async function runConnect(
   // pressed Ctrl+C, another terminal ran `openp2s disconnect`, or the gateway
   // dropped us.
   const exit = await connection.waitForExit();
-  if (shuttingDown) {
-    return 0;
-  }
+  if (stopping) return await stopping;
 
   // `openp2s disconnect` stamps the session record before it signals OpenVPN,
   // so a requested shutdown can be told apart from the tunnel dying. Without

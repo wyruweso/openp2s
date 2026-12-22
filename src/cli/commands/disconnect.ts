@@ -16,7 +16,9 @@
  * still on disk.
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import { describeError, OpenP2SError } from '../../errors.ts';
+import { ConnectionLock, isProcessAlive, type LockHolder } from '../../platform/lock.ts';
 import { teardownConnection, type TeardownTargets } from '../teardown.ts';
 import { createContext, createDnsConfigurator, type GlobalOptions } from '../context.ts';
 
@@ -28,6 +30,9 @@ export interface DisconnectOptions extends GlobalOptions {
 /** Anything longer is a mistake, not a preference. */
 const MAX_GRACE_SECONDS = 60;
 
+/** A connect being stopped gives OpenVPN five seconds of its own. */
+const CONNECT_CLEANUP_MS = 10_000;
+
 export async function disconnectCommand(options: DisconnectOptions = {}): Promise<number> {
   const context = createContext(options);
   const { ui, paths } = context;
@@ -37,10 +42,18 @@ export async function disconnectCommand(options: DisconnectOptions = {}): Promis
     throw new OpenP2SError(`--grace must be between 0 and ${MAX_GRACE_SECONDS} seconds`);
   }
 
-  const record = await context.session.read();
+  let record = await context.session.read();
   if (!record) {
-    ui.line('Not connected.');
-    return 0;
+    const holder = new ConnectionLock(paths.lockFile).read();
+    if (!(await stopPendingConnect(holder, grace * 1000 + CONNECT_CLEANUP_MS))) {
+      ui.line('Not connected.');
+      return 0;
+    }
+    record = await context.session.read();
+    if (!record) {
+      ui.ok('Disconnected');
+      return 0;
+    }
   }
 
   // Record the intent before signalling anything, so a foreground `connect`
@@ -92,6 +105,32 @@ export async function disconnectCommand(options: DisconnectOptions = {}): Promis
   );
   ui.hint('Run `openp2s disconnect` again, or `openp2s status` to see what remains.');
   return 5;
+}
+
+/**
+ * Stop a `connect` that has no tunnel yet. Returns false when there is none.
+ *
+ * It writes a session record only once the tunnel is up; until then the lock is
+ * all that says who it is. It cleans up after itself, so it is never killed.
+ */
+export async function stopPendingConnect(
+  holder: LockHolder | undefined,
+  waitMs: number,
+): Promise<boolean> {
+  // Without a start time the pid could be anyone's by now.
+  if (holder?.startTime === undefined) return false;
+  const alive = (): boolean => isProcessAlive(holder.pid, holder.startTime);
+  if (!alive()) return false;
+
+  process.kill(holder.pid, 'SIGTERM');
+  const deadline = Date.now() + waitMs;
+  while (alive()) {
+    if (Date.now() > deadline) {
+      throw new OpenP2SError(`the connect in progress (pid ${holder.pid}) did not stop`);
+    }
+    await sleep(100);
+  }
+  return true;
 }
 
 /**

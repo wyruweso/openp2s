@@ -110,6 +110,24 @@ describe('CLI wiring', () => {
   }
 });
 
+describe('number options', () => {
+  const run = (...args: string[]): Promise<unknown> =>
+    buildProgram().parseAsync(['node', 'openp2s', ...args]);
+
+  it('refuses a timeout that setTimeout would fire at once', async () => {
+    await assert.rejects(
+      () => run('connect', 'x.xml', '--timeout', '2147484'),
+      /--timeout must be/,
+    );
+    await assert.rejects(() => run('probe', 'x.xml', '--timeout', '0'), /--timeout must be/);
+  });
+
+  it('accepts --grace 0, as its own message promises', async () => {
+    await assert.rejects(() => run('disconnect', '--grace', '61'), /between 0 and 60/);
+    await assert.rejects(() => run('disconnect', '--grace', '-1'), /from 0 to/);
+  });
+});
+
 describe('CLI surface', () => {
   it('keeps the documented commands', () => {
     // The README table and the man page list these; renaming one is breaking.

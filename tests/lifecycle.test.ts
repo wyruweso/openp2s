@@ -752,6 +752,50 @@ describe('lifecycle: cleanup on failure', () => {
     );
   });
 
+  it('does not record DNS that was never applied, so a retry can finish', async () => {
+    const dns = new FakeDns();
+    dns.failOnConfigure = new NetworkError('resolvectl failed');
+    const spawner = new FakeSpawner({ script: SUCCESSFUL_CONNECT_LOG, ignoreSignals: true });
+    const { connection } = build({ dns, spawner });
+
+    await assert.rejects(() => connection.connect(), NetworkError);
+
+    const record = await new SessionStore(paths.sessionFile).read();
+    assert.ok(record, 'openvpn may still be running');
+    assert.deepEqual(record.dnsServers, []);
+    assert.deepEqual(record.dnsDomains, []);
+  });
+
+  it('leaves no session record when interrupted while DNS is being applied', async () => {
+    const dns = new FakeDns();
+    let open = (): void => undefined;
+    dns.gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const { connection, spawner } = build({ dns });
+    const connecting = connection.connect();
+    const failed = assert.rejects(connecting, TunnelError);
+    while (connection.stage !== 'complete') await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await connection.disconnect();
+    open();
+    await failed;
+
+    assert.ok(spawner.process.signals.includes('SIGTERM'));
+    assert.ok(!existsSync(paths.sessionFile));
+    assertNoSecretsLeftBehind();
+  });
+
+  it('makes a second caller wait for the teardown already running', async () => {
+    const spawner = new FakeSpawner({ script: SUCCESSFUL_CONNECT_LOG, ignoreSignals: true });
+    const { connection } = build({ spawner });
+    await connection.connect();
+
+    void connection.cleanup();
+    await connection.disconnect();
+    assert.equal(connection.hasResidue, true, 'the verdict must be in by now');
+  });
+
   it('does not let the gateway announce a tunnel through PUSH_REPLY', async () => {
     // The milestone patterns are unanchored substring matches, so a pushed
     // option spelling the completion message would announce a tunnel that was
