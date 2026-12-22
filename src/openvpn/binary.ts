@@ -22,8 +22,8 @@ export interface OpenVpnBinary {
   readonly binarySha256: string | undefined;
   /** True when the binary understands --experimental-azure-compat. */
   readonly azureCompatAvailable: boolean;
-  /** USER_PASS_LEN in this build; the credential size ceiling. */
-  readonly userPassLen: number;
+  /** USER_PASS_LEN in this build; the credential size ceiling. Undefined when unknown. */
+  readonly userPassLen: number | undefined;
   readonly patchStack: string | undefined;
   /**
    * True when BUILDINFO described this exact binary.
@@ -167,9 +167,10 @@ export function locateOpenVpnBinary(options: LocateOptions): OpenVpnBinary {
     binarySha256: info['binary_sha256'],
     azureCompatAvailable: trusted['azure_compat_available'] === '1',
     provenanceKnown,
-    // Never guess this. An unpatched OpenVPN has 128, and assuming 4096 for
-    // an unknown binary would let a token through that it silently truncates.
-    userPassLen: Number(trusted['user_pass_len'] ?? (provenanceKnown ? 4096 : 128)),
+    // Never guess this for an unknown binary. Assuming 4096 would let a token
+    // through that a stock build silently truncates, and assuming stock's 128
+    // would refuse every token on a build that may take them.
+    userPassLen: provenanceKnown ? Number(trusted['user_pass_len'] ?? 4096) : undefined,
     patchStack: trusted['patch_stack'],
   };
 }

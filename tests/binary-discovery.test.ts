@@ -221,15 +221,15 @@ describe('provenance that does not describe this binary', () => {
   });
 
   it('believes nothing in a BUILDINFO that names a different binary', () => {
-    // The record describes different bytes, so nothing in it may be believed.
-    // 128 is the assumption that fails safe.
+    // The record describes different bytes, so nothing in it may be believed,
+    // and there is nothing else to go on: the limit is unknown, not 128.
     const dir = join(workDir, 'lib', 'openp2s');
     const openvpn = plantBundle(dir, 'openvpn');
     plantBuildInfo(dir, openvpn, { matching: false });
 
     const found = locateOpenVpnBinary({ override: openvpn });
     assert.equal(found.provenanceKnown, false);
-    assert.equal(found.userPassLen, 128, 'must not inherit 4096 from an unverified record');
+    assert.equal(found.userPassLen, undefined, 'must not inherit 4096 from an unverified record');
     assert.equal(found.patchStack, undefined);
     assert.equal(found.upstreamVersion, undefined);
     assert.equal(

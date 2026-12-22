@@ -58,7 +58,8 @@ export interface ConnectOptions extends GlobalOptions {
    * Proceed with an OpenVPN whose capabilities cannot be established.
    *
    * Without BUILDINFO beside it, OpenP2S cannot know its USER_PASS_LEN, and a
-   * stock build truncates the Entra token silently.
+   * stock build truncates the Entra token silently. So the size check that would
+   * catch that is skipped, with a warning.
    */
   readonly allowUnsupportedOpenvpn?: boolean;
   /**
@@ -267,7 +268,9 @@ async function runConnect(
     ...(skipDns ? { skipDns: true } : {}),
     ...(options.dnsAll ? { dnsAllDomains: true } : {}),
     ...(options.dnsDomains ? { extraDnsDomains: options.dnsDomains } : {}),
-    credentialLimits: { userPassLen: binary.userPassLen },
+    // Unknown only with --allow-unsupported-openvpn: anything else was refused above.
+    credentialLimits:
+      binary.userPassLen === undefined ? 'unknown' : { userPassLen: binary.userPassLen },
     events: {
       onAuthenticated: (outcome) => {
         ui.ok(

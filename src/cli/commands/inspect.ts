@@ -155,7 +155,7 @@ export async function inspectCommand(
         // Not build trivia: a USER_PASS_LEN of 128 truncates the Entra token,
         // which is the single failure this whole project exists to fix. It is
         // the first thing to ask for in a bug report.
-        ['  USER_PASS_LEN', String(binary.userPassLen)],
+        ['  USER_PASS_LEN', binary.userPassLen?.toString() ?? 'unknown'],
         ['  Patch stack', binary.patchStack ?? 'unknown'],
         ['  Patch sha256', binary.patchSha256 ?? 'unknown'],
         ['  Binary sha256', binary.binarySha256 ?? 'unknown'],

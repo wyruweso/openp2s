@@ -31,6 +31,7 @@ import { ManagementServer, supportsMultilinePassword } from '../openvpn/manageme
 import {
   assertTokenFits,
   tokenPressureWarning,
+  unknownLimitWarning,
   type CredentialLimits,
 } from '../auth/tokenLimits.ts';
 import type { OpenVpnBinary } from '../openvpn/binary.ts';
@@ -101,8 +102,8 @@ export interface ConnectionOptions {
    * binary supports it; this is an escape hatch.
    */
   readonly useCredentialsFile?: boolean;
-  /** Credential size limits reported by the build. */
-  readonly credentialLimits?: CredentialLimits;
+  /** Credential size limits reported by the build. 'unknown' skips the size check. */
+  readonly credentialLimits?: CredentialLimits | 'unknown';
   /** How long, and how often, a reconnect asks an Entra it cannot reach. */
   readonly renewalRetry?: { readonly windowMs: number; readonly intervalMs: number };
   /**
@@ -207,7 +208,9 @@ export class Connection {
     // token past USER_PASS_LEN silently, and the resulting AUTH_FAILED gives
     // no hint at the real cause.
     const limits = this.options.credentialLimits;
-    if (limits) {
+    if (limits === 'unknown') {
+      events?.onWarning?.(unknownLimitWarning(outcome.accessToken));
+    } else if (limits) {
       assertTokenFits(outcome.accessToken, limits);
       const pressure = tokenPressureWarning(outcome.accessToken, limits);
       if (pressure) events?.onWarning?.(pressure);
@@ -250,8 +253,11 @@ export class Connection {
       this.established.managementSocketPath = server.path;
     } else {
       events?.onWarning?.(
-        `OpenVPN ${binary.upstreamVersion ?? 'build'} predates the multi-line management ` +
-          'password (2.7.2); falling back to a 0600 credentials file',
+        binary.upstreamVersion
+          ? `OpenVPN ${binary.upstreamVersion} predates the multi-line management ` +
+              'password (2.7.2); falling back to a 0600 credentials file'
+          : "this OpenVPN's version is unknown, so it may not support the multi-line management " +
+              'password (2.7.2); using a 0600 credentials file',
       );
       await this.credentials.write(outcome.accessToken);
       credentialsPath = this.credentials.path;
@@ -596,12 +602,13 @@ export class Connection {
    * asked again for a while first: the network is often not back yet either.
    */
   private async currentToken(session: AuthOutcome): Promise<string> {
+    const { credentialLimits } = this.options;
     const { windowMs, intervalMs } = this.options.renewalRetry ?? RENEWAL_RETRY;
     const deadline = Date.now() + windowMs;
     for (;;) {
       try {
         const outcome = await this.options.authenticator.acquireTokenSilently(session);
-        assertTokenFits(outcome.accessToken, this.options.credentialLimits);
+        if (credentialLimits !== 'unknown') assertTokenFits(outcome.accessToken, credentialLimits);
         return outcome.accessToken;
       } catch (error) {
         const retry = error instanceof AuthUnreachableError && Date.now() < deadline;
