@@ -34,9 +34,15 @@ import {
   type CredentialLimits,
 } from '../auth/tokenLimits.ts';
 import type { OpenVpnBinary } from '../openvpn/binary.ts';
-import { renderOpenVpnConfig, type CredentialDelivery } from '../openvpn/config.ts';
+import {
+  canExclude,
+  renderOpenVpnConfig,
+  usesLocalGateway,
+  type CredentialDelivery,
+} from '../openvpn/config.ts';
 import {
   OpenVpnProcess,
+  pushedRouteCovers,
   type ConnectionStage,
   type ProcessSpawner,
   type TunnelDetails,
@@ -253,39 +259,16 @@ export class Connection {
       this.established.credentialsPath = this.credentials.path;
     }
 
-    // ---- 3. config (embeds the tls-auth key, so also 0600) --------------
-    const config = renderOpenVpnConfig({
-      profile,
-      credentials,
-      caPath: this.options.caPath,
-      ...(this.options.inlineCa ? { inlineCa: this.options.inlineCa } : {}),
-      verb: this.options.verb ?? 3,
-      verifyName: this.options.verifyName,
-      ...(this.options.azureCompat !== undefined ? { azureCompat: this.options.azureCompat } : {}),
-      // Probe mode is enforced in the config, not by the privilege level:
-      // `dev null` + route-noexec + ifconfig-noexec, so the run cannot alter
-      // the host even under sudo. See RenderOptions.probe.
-      ...(this.options.probe ? { probe: true } : { keepLink: this.canKeepLink() }),
-    });
-    await writePrivateFile(paths.configFile, config);
-    this.established.configPath = paths.configFile;
+    const cannotExclude = profile.excludeRoutes.filter((route) => !canExclude(route));
+    if (cannotExclude.length > 0) {
+      events?.onWarning?.(
+        `cannot keep ${cannotExclude.map((route) => route.cidr).join(', ')} outside the VPN: ` +
+          'only IPv4 networks can be excluded',
+      );
+    }
 
-    // ---- 4. openvpn -----------------------------------------------------
-    // No environment is passed at all any more: every Azure-specific setting
-    // is a directive inside the config file, which sidesteps sudo's
-    // env_reset policy entirely.
-    const plan = this.options.elevator.planNetworkOnly(binary.path, ['--config', paths.configFile]);
-
-    const tunnel = new OpenVpnProcess({
-      command: plan.command,
-      args: plan.args,
-      connectTimeoutMs: this.options.connectTimeoutMs ?? 90_000,
-      ...(this.options.spawner ? { spawner: this.options.spawner } : {}),
-      ...(events?.onLogLine ? { onLogLine: events.onLogLine } : {}),
-    });
-
-    this.tunnel = tunnel;
-    tunnel.start();
+    // ---- 3. openvpn -----------------------------------------------------
+    let tunnel = await this.startOpenVpn(credentials);
 
     if (this.options.probe) {
       // Unprivileged: openvpn cannot open the tun device, so wait for the
@@ -294,13 +277,27 @@ export class Connection {
       return this.probeRecord(outcome.account);
     }
 
-    const details = await tunnel.waitForConnection();
+    let details = await tunnel.waitForConnection();
+    const { gatewayAddress } = details;
+    if (
+      gatewayAddress &&
+      !usesLocalGateway(profile) &&
+      details.pushedRoutes.some((route) => pushedRouteCovers(route, gatewayAddress))
+    ) {
+      // Forced tunnelling set on the gateway. It is only known now, and this
+      // tunnel has just cut itself off, so start again with a way around it.
+      events?.onLogLine?.('a pushed route covers the gateway itself; connecting again around it');
+      await tunnel.stop(this.options.stopGracePeriodMs);
+      if (!tunnel.hasExited) throw new TunnelError('could not restart openvpn');
+      tunnel = await this.startOpenVpn(credentials, true);
+      details = await tunnel.waitForConnection();
+    }
     events?.onTunnelUp?.(details);
 
-    // ---- 5. split DNS, only once the interface actually exists ----------
+    // ---- 4. split DNS, only once the interface actually exists ----------
     const dnsServers = await this.applyDns(details);
 
-    // ---- 6. session record ----------------------------------------------
+    // ---- 5. session record ----------------------------------------------
     const record: SessionRecord = {
       version: 1,
       profileName: profile.name,
@@ -348,6 +345,52 @@ export class Connection {
     return record;
   }
 
+  /** Write the config, which embeds the tls-auth key and so is 0600, and run OpenVPN. */
+  private async startOpenVpn(
+    credentials: CredentialDelivery,
+    guardGateway = false,
+  ): Promise<OpenVpnProcess> {
+    const { profile, paths, binary, events } = this.options;
+    const config = renderOpenVpnConfig({
+      profile,
+      credentials,
+      caPath: this.options.caPath,
+      ...(this.options.inlineCa ? { inlineCa: this.options.inlineCa } : {}),
+      verb: this.options.verb ?? 3,
+      verifyName: this.options.verifyName,
+      ...(this.options.azureCompat !== undefined ? { azureCompat: this.options.azureCompat } : {}),
+      // Probe mode is enforced in the config, not by the privilege level:
+      // `dev null` + route-noexec + ifconfig-noexec, so the run cannot alter
+      // the host even under sudo. See RenderOptions.probe.
+      ...(this.options.probe
+        ? { probe: true }
+        : guardGateway
+          ? { guardGateway }
+          : { keepLink: this.canKeepLink() }),
+    });
+    await writePrivateFile(paths.configFile, config);
+    this.established.configPath = paths.configFile;
+
+    // No environment is passed at all any more: every Azure-specific setting
+    // is a directive inside the config file, which sidesteps sudo's
+    // env_reset policy entirely.
+    const plan = this.options.elevator.planNetworkOnly(binary.path, ['--config', paths.configFile]);
+
+    const tunnel = new OpenVpnProcess({
+      command: plan.command,
+      args: plan.args,
+      connectTimeoutMs: this.options.connectTimeoutMs ?? 90_000,
+      ...(this.options.spawner ? { spawner: this.options.spawner } : {}),
+      ...(events?.onLogLine ? { onLogLine: events.onLogLine } : {}),
+    });
+
+    // Ctrl+C may have torn everything down in the meantime.
+    if (this.cleaning) throw new TunnelError('the connection was interrupted');
+    this.tunnel = tunnel;
+    tunnel.start();
+    return tunnel;
+  }
+
   /** Routing domains for the VPN's resolvers, apart from `~.`. */
   private get routedDomains(): string[] {
     return [...this.options.profile.dnsSuffixes, ...(this.options.extraDnsDomains ?? [])];
@@ -358,11 +401,13 @@ export class Connection {
    *
    * Its DNS stays with it, and those resolvers are behind the tunnel that is
    * down. If they were also the ones asked for the gateway or for Entra, the
-   * tunnel could never come back.
+   * tunnel could never come back. Nor could it if a route kept pointing at the
+   * router of a network this machine has since left.
    */
   private canKeepLink(): boolean {
     const { profile, skipDns, dnsAllDomains } = this.options;
     const needed = [...profile.gateways, new URL(profile.auth.authority).hostname];
+    if (usesLocalGateway(profile)) return false;
     return Boolean(skipDns) || !dnsCovers(needed, this.routedDomains, dnsAllDomains ?? false);
   }
 

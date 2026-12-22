@@ -80,6 +80,8 @@ export interface AzureVpnProfile {
   readonly dnsSuffixes: readonly string[];
   /** Client-side routes from <clientconfig>, distinct from PUSH_REPLY routes. */
   readonly includeRoutes: readonly AzureVpnRoute[];
+  /** Networks to reach outside the VPN even if a wider route covers them. */
+  readonly excludeRoutes: readonly AzureVpnRoute[];
 }
 
 export function routeFromPrefix(prefix: ParsedPrefix): AzureVpnRoute {
@@ -112,6 +114,7 @@ export interface ProfileSummary {
   readonly dnsServers: readonly string[];
   readonly dnsSuffixes: readonly string[];
   readonly includeRoutes: readonly string[];
+  readonly excludeRoutes: readonly string[];
 }
 
 export function summariseProfile(profile: AzureVpnProfile): ProfileSummary {
@@ -131,5 +134,6 @@ export function summariseProfile(profile: AzureVpnProfile): ProfileSummary {
     dnsServers: profile.dnsServers,
     dnsSuffixes: profile.dnsSuffixes,
     includeRoutes: profile.includeRoutes.map((route) => route.cidr),
+    excludeRoutes: profile.excludeRoutes.map((route) => route.cidr),
   };
 }

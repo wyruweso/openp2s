@@ -171,8 +171,11 @@ function netmaskToPrefixLength(mask: string): number {
  * Either repeated <route><destination>/<mask></route> children, or flat
  * <includeroute> text elements. Both normalise to CIDR.
  */
-function parseIncludeRoutes(clientConfig: XmlNode | undefined): AzureVpnRoute[] {
-  const container = childNode(clientConfig, 'includeroutes');
+function parseRoutes(
+  clientConfig: XmlNode | undefined,
+  kind: 'includeroute' | 'excluderoute',
+): AzureVpnRoute[] {
+  const container = childNode(clientConfig, `${kind}s`);
   if (!container) return [];
 
   const routes: AzureVpnRoute[] = [];
@@ -206,9 +209,9 @@ function parseIncludeRoutes(clientConfig: XmlNode | undefined): AzureVpnRoute[] 
     }
   }
 
-  for (const entry of toArray(child(container, 'includeroute'))) {
+  for (const entry of toArray(child(container, kind))) {
     const value = text(entry);
-    if (value) push(value, 'includeroute');
+    if (value) push(value, kind);
   }
 
   return routes;
@@ -393,7 +396,8 @@ export class AzureProfileParser {
       usePinnedRoot,
       dnsServers: parseDnsServers(clientConfig),
       dnsSuffixes: parseDnsSuffixes(clientConfig),
-      includeRoutes: parseIncludeRoutes(clientConfig),
+      includeRoutes: parseRoutes(clientConfig, 'includeroute'),
+      excludeRoutes: parseRoutes(clientConfig, 'excluderoute'),
     };
   }
 

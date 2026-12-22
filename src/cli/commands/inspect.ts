@@ -72,6 +72,7 @@ export async function inspectCommand(
     ['DNS servers', summary.dnsServers],
     ['DNS domains', summary.dnsSuffixes],
     ['Include routes', summary.includeRoutes],
+    ['Exclude routes', summary.excludeRoutes],
   ]);
 
   if (pinnedRootSupport(profile) === 'unsupported') {

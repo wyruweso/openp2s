@@ -17,7 +17,8 @@
 import { azureCompatDirectives } from './azureCompat.ts';
 import { OpenP2SError } from '../errors.ts';
 import { toOpenVpnStaticKey } from '../profile/serversecret.ts';
-import type { AzureVpnProfile } from '../profile/types.ts';
+import type { AzureVpnProfile, AzureVpnRoute } from '../profile/types.ts';
+import { isPrivateNetwork } from '../network/privateRanges.ts';
 
 /**
  * How the config gets the token - the only difference between what `connect`
@@ -55,6 +56,49 @@ export function openVpnValue(value: string, what: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+function netmask(prefixLength: number): string {
+  const bits = (0xffffffff << (32 - prefixLength)) >>> 0;
+  return [24, 16, 8, 0].map((shift) => (bits >>> shift) & 0xff).join('.');
+}
+
+/** OpenVPN can keep only IPv4 networks outside the tunnel. */
+export function canExclude(route: AzureVpnRoute): boolean {
+  return route.family === 4 && route.prefixLength > 0;
+}
+
+/** An included route that could take the gateway's own public address with it. */
+function mayCoverGateway(route: AzureVpnRoute): boolean {
+  return !isPrivateNetwork(route.address, route.prefixLength);
+}
+
+/** True when the profile's routes point at the current network's own gateway. */
+export function usesLocalGateway(profile: AzureVpnProfile): boolean {
+  return profile.includeRoutes.some(mayCoverGateway) || profile.excludeRoutes.some(canExclude);
+}
+
+/** The profile's own routes, on top of those the gateway pushes. */
+function routeDirectives(profile: AzureVpnProfile, guardGateway: boolean): string[] {
+  const { includeRoutes, excludeRoutes } = profile;
+  return [
+    // Without it the packets carrying the tunnel would be sent into the tunnel.
+    ...(guardGateway || includeRoutes.some(mayCoverGateway) ? ['redirect-private autolocal'] : []),
+    ...includeRoutes.flatMap(({ address, prefixLength, family }) => {
+      if (family === 6) {
+        return prefixLength === 0
+          ? ['route-ipv6 ::/1', 'route-ipv6 8000::/1']
+          : [`route-ipv6 ${address}/${prefixLength}`];
+      }
+      // Two halves win over the machine's default route without replacing it.
+      return prefixLength === 0
+        ? ['route 0.0.0.0 128.0.0.0', 'route 128.0.0.0 128.0.0.0']
+        : [`route ${address} ${netmask(prefixLength)}`];
+    }),
+    ...excludeRoutes
+      .filter(canExclude)
+      .map((route) => `route ${route.address} ${netmask(route.prefixLength)} net_gateway`),
+  ];
+}
+
 export type CredentialDelivery =
   | { readonly kind: 'management'; readonly socketPath: string }
   | { readonly kind: 'file'; readonly path: string }
@@ -90,9 +134,11 @@ export interface RenderOptions {
   readonly verifyName?: string | undefined;
   /**
    * Keep the interface, with its routes and DNS, while OpenVPN reconnects.
-   * Not when that DNS is needed to find the way back: see dnsCovers().
+   * Not when those would get in the way of it: see Connection.canKeepLink().
    */
   readonly keepLink?: boolean;
+  /** Keep the connection to the gateway outside the tunnel, whatever is pushed. */
+  readonly guardGateway?: boolean;
   /**
    * Probe mode: `dev null`, `route-noexec`, `ifconfig-noexec`, so the run
    * cannot touch the host whatever uid it has. Everything a probe measures is
@@ -244,6 +290,11 @@ export function renderOpenVpnConfig(options: RenderOptions): string {
       '# itself, and survives the privilege boundary.',
       ...azureDirectives,
     );
+  }
+
+  const routes = options.probe ? [] : routeDirectives(profile, options.guardGateway ?? false);
+  if (routes.length > 0) {
+    lines.push('', '# Routes from the profile; the gateway pushes its own.', ...routes);
   }
 
   if (options.probe) {

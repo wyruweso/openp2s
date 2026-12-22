@@ -16,7 +16,7 @@ import {
   toRoutingDomains,
 } from '../src/network/dns.ts';
 import { SystemdResolvedConfigurator } from '../src/network/systemdResolved.ts';
-import { parsePushedDnsServers } from '../src/openvpn/process.ts';
+import { parsePushedDnsServers, pushedRouteCovers } from '../src/openvpn/process.ts';
 import { RecordingCommandRunner } from '../src/platform/exec.ts';
 import { Elevator } from '../src/platform/privilege.ts';
 import { NetworkError } from '../src/errors.ts';
@@ -72,6 +72,17 @@ describe('routing domain normalisation', () => {
     // A bare "~" would be a route-only domain matching everything, i.e. the
     // exact global-takeover we are trying to avoid.
     assert.deepEqual(toRoutingDomains(['', '.', '~']), []);
+  });
+});
+
+describe('pushedRouteCovers', () => {
+  it('compares the network under its mask', () => {
+    assert.equal(pushedRouteCovers('route 0.0.0.0 0.0.0.0', '203.0.113.10'), true);
+    assert.equal(pushedRouteCovers('route 128.0.0.0 128.0.0.0', '203.0.113.10'), true);
+    assert.equal(pushedRouteCovers('route 0.0.0.0 128.0.0.0', '203.0.113.10'), false);
+    assert.equal(pushedRouteCovers('route 203.0.113.10', '203.0.113.10'), true);
+    assert.equal(pushedRouteCovers('route 10.20.0.0 255.255.0.0', '203.0.113.10'), false);
+    assert.equal(pushedRouteCovers('route nonsense', '203.0.113.10'), false);
   });
 });
 

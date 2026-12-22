@@ -159,6 +159,22 @@ describe('AzureProfileParser: well-formed profiles', () => {
     });
   });
 
+  it('parses excluded routes in the form Microsoft documents', () => {
+    const xml = readFileSync(join(FIXTURES, 'valid-full.xml'), 'utf8').replace(
+      '</clientconfig>',
+      `<excluderoutes>
+        <route><destination>10.20.5.0</destination><mask>24</mask></route>
+        <route><destination>10.20.6.0</destination><mask>255.255.255.0</mask></route>
+      </excluderoutes></clientconfig>`,
+    );
+    const profile = parser.parse(xml);
+    assert.deepEqual(
+      profile.excludeRoutes.map((route) => route.cidr),
+      ['10.20.5.0/24', '10.20.6.0/24'],
+    );
+    assert.equal(profile.includeRoutes.length, 2);
+  });
+
   it('deduplicates repeated DNS servers and routes', () => {
     const xml = `<?xml version="1.0"?>
 <AzVpnProfile>

@@ -225,6 +225,16 @@ service even though the VPN is connected.
 - `--no-dns` — leave DNS alone entirely
 - `--dns-all` — route _every_ DNS query over the VPN
 
+## Routes
+
+The gateway pushes the routes of the virtual network. A profile can add to them:
+networks in `<includeroutes>` go through the VPN, and networks in
+`<excluderoutes>` stay on your normal connection. `openp2s inspect` lists both.
+
+Including `0.0.0.0/0` sends all IPv4 traffic to the VPN, and a gateway can push
+the same. An Azure gateway does not provide internet access itself, so public
+sites then stop working unless your organisation routes them onwards.
+
 ## Troubleshooting
 
 Start here:
