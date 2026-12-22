@@ -4,6 +4,8 @@
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import {
   KEYRING_LOCATION,
@@ -93,6 +95,23 @@ describe('chooseTokenStore', () => {
     const second = await chooseTokenStore(options({ mode: 'memory' }));
     assert.equal(second.location, MEMORY_LOCATION);
     assert.equal(await second.store.load(KEY), undefined);
+  });
+});
+
+describe('auth login', () => {
+  it('refuses to sign in when nothing would be kept', () => {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, '../src/cli/run.ts'),
+        'auth',
+        'login',
+        join(import.meta.dirname, 'fixtures', 'valid-full.xml'),
+      ],
+      { encoding: 'utf8', env: { ...process.env, OPENP2S_TOKEN_STORE: 'memory' } },
+    );
+    assert.equal(status, 3);
+    assert.match(stderr, /keeps no session/);
   });
 });
 

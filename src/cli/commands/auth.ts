@@ -24,6 +24,7 @@
 import type { InteractiveFlow } from '../../auth/entra.ts';
 import { cacheKeysForIdentity } from '../../auth/cache/identity.ts';
 import { groupTokenWarning } from '../../auth/groupToken.ts';
+import { tokenStoreMode } from '../../auth/cache/select.ts';
 import type { TokenCacheStore } from '../../auth/cache/store.ts';
 import { AuthError } from '../../errors.ts';
 import {
@@ -185,6 +186,12 @@ export async function authLoginCommand(
   profilePath: string,
   options: AuthLoginOptions = {},
 ): Promise<number> {
+  if (tokenStoreMode(process.env) === 'memory') {
+    throw new AuthError('OPENP2S_TOKEN_STORE=memory keeps no session, so auth login does nothing', {
+      hint: 'connect signs in by itself.',
+    });
+  }
+
   const context = createContext(options);
   const { ui } = context;
 
