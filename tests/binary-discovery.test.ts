@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   INSTALLED_BINARY_PATHS,
@@ -88,6 +88,12 @@ describe('discovery precedence', () => {
       override,
       execPath: join(bundle, 'openp2s'),
     });
+    assert.equal(found.path, override);
+  });
+
+  it('makes a relative override absolute, since sudo will run it', () => {
+    const override = plantBundle(join(workDir, 'custom'), 'openvpn');
+    const found = locateOpenVpnBinary({ override: relative(process.cwd(), override) });
     assert.equal(found.path, override);
   });
 

@@ -16,6 +16,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { isIP } from 'node:net';
 import { redact, TunnelError } from '../errors.ts';
+import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
 
 /**
  * How far the connection got.
@@ -391,6 +392,10 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
    */
   private diagnose(): string | undefined {
     const tail = this.recentLines.join('\n');
+
+    // Can still happen after requireLoadableBinary(): sudo drops LD_LIBRARY_PATH.
+    const loader = describeLoaderFailure(tail);
+    if (loader) return `OpenVPN could not start: ${loader}.\n${REBUILD_HINT}`;
 
     const mismatch = PATTERNS.certNameMismatch.exec(tail);
     if (mismatch) {

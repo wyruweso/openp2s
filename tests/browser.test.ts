@@ -231,6 +231,78 @@ describe('openInBrowser', () => {
     assert.ok(OPENER_SETTLE_MS >= 300, `settle window is only ${OPENER_SETTLE_MS}ms`);
   });
 
+  it('tries the requested browser first, with the URL appended', async () => {
+    const calls: string[][] = [];
+    const spawner = fakeSpawner({ 'microsoft-edge': 'opens' });
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: `microsoft-edge --profile-directory="Profile 1" --class 'My VPN' My\\ Flag`,
+      spawner: (command, args) => {
+        calls.push([command, ...args]);
+        return spawner(command, args);
+      },
+    });
+
+    assert.deepEqual(calls, [
+      [
+        'microsoft-edge',
+        '--profile-directory=Profile 1',
+        '--class',
+        'My VPN',
+        'My Flag',
+        URL_TO_OPEN,
+      ],
+    ]);
+  });
+
+  it('puts the URL in place of %s', async () => {
+    const attempts: string[] = [];
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: 'firefox --new-window %s --kiosk',
+      spawner: fakeSpawner({ firefox: 'opens' }, attempts),
+    });
+    assert.deepEqual(attempts, [`firefox --new-window ${URL_TO_OPEN} --kiosk`]);
+  });
+
+  it('warns and falls back when the requested browser cannot open the URL', async () => {
+    for (const behaviour of ['missing', { exitCode: 1 }] as const) {
+      const attempts: string[] = [];
+      const warnings: string[] = [];
+      await openInBrowser(URL_TO_OPEN, {
+        ...SETTLE,
+        browser: 'my-browser',
+        onWarning: (message) => warnings.push(message),
+        spawner: fakeSpawner({ 'my-browser': behaviour, 'xdg-open': 'opens' }, attempts),
+      });
+      assert.deepEqual(
+        attempts.map((attempt) => attempt.split(' ')[0]),
+        ['my-browser', 'xdg-open'],
+      );
+      assert.equal(warnings.length, 1);
+    }
+  });
+
+  it('does not guess at an unclosed quote', async () => {
+    const attempts: string[] = [];
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: 'microsoft-edge --profile-directory="Profile 1',
+      spawner: fakeSpawner({ 'microsoft-edge': 'opens', 'xdg-open': 'opens' }, attempts),
+    });
+    assert.deepEqual(attempts, [`xdg-open ${URL_TO_OPEN}`]);
+  });
+
+  it('ignores an empty browser setting', async () => {
+    const attempts: string[] = [];
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: '  ',
+      spawner: fakeSpawner({ 'xdg-open': 'opens' }, attempts),
+    });
+    assert.equal(attempts[0], `xdg-open ${URL_TO_OPEN}`);
+  });
+
   it('passes the URL through gio as a subcommand argument', async () => {
     const attempts: string[] = [];
     await openInBrowser(URL_TO_OPEN, {

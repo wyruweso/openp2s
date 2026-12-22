@@ -19,7 +19,11 @@ import type { InteractiveFlow } from '../../auth/entra.ts';
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { describeError, OpenP2SError, redact } from '../../errors.ts';
-import { locateOpenVpnBinary, type OpenVpnBinary } from '../../openvpn/binary.ts';
+import {
+  locateOpenVpnBinary,
+  requireLoadableBinary,
+  type OpenVpnBinary,
+} from '../../openvpn/binary.ts';
 import { resolveCertificateName } from '../../openvpn/certificateName.ts';
 import { resolveCaPath } from '../../openvpn/ca.ts';
 import { CONNECTION_STAGES, stageRank, type ConnectionStage } from '../../openvpn/process.ts';
@@ -185,6 +189,7 @@ async function runProbe(
   });
   const ca = resolveCaPath(options.ca, { gateways: profile.gateways });
   observe(binary, ca.pinned);
+  await requireLoadableBinary(binary.path, context.runner);
 
   if (!binary.provenanceKnown && !options.json) {
     // A probe is a diagnostic: trying an unknown binary is a legitimate thing

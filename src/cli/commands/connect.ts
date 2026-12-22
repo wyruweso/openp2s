@@ -14,7 +14,7 @@ import {
   pinnedRootSupport,
   resolveCaPath,
 } from '../../openvpn/ca.ts';
-import { locateOpenVpnBinary } from '../../openvpn/binary.ts';
+import { locateOpenVpnBinary, requireLoadableBinary } from '../../openvpn/binary.ts';
 import { requireCertificateName } from '../../openvpn/certificateName.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
 import { ConnectionLock } from '../../platform/lock.ts';
@@ -157,6 +157,8 @@ async function runConnect(
         'or pass --allow-unsupported-openvpn to try anyway.',
     });
   }
+
+  await requireLoadableBinary(binary.path, context.runner);
 
   ui.heading(`Profile: ${profile.name}`);
   ui.fields([
