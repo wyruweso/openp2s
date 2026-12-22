@@ -288,6 +288,24 @@ function isTenantIdentifier(value: string): boolean {
   return /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(value) && value.includes('.');
 }
 
+/** https://learn.microsoft.com/azure/vpn-gateway/point-to-site-entra-register-custom-app */
+export const AZURE_VPN_CLIENT_ID = 'c632b3df-fb67-4d84-bdcf-b95ad541b5c8';
+
+/** Unlike a custom audience, these are also the application to sign in as. */
+const MICROSOFT_AUDIENCES: ReadonlySet<string> = new Set([
+  AZURE_VPN_CLIENT_ID,
+  '41b23e61-6c1e-4545-b367-cd054e0ed4b4', // Azure Public
+  '51bb15d4-3a4f-4ebf-9dca-40096fe32426', // Azure Government
+  '538ee9e6-310a-468d-afef-ea97365856a9', // Azure Germany
+  '49f817b6-84ae-4cc0-928c-73f27289b3aa', // Azure operated by 21Vianet
+]);
+
+export function audienceApplicationId(audience: string): string | undefined {
+  // Bare, or as in api://<guid>.
+  const last = audience.split('/').pop() ?? '';
+  return GUID.test(last) ? last.toLowerCase() : undefined;
+}
+
 /**
  * Validate the audience the access token is requested for.
  *
@@ -301,8 +319,13 @@ export interface ParsedAudience {
   readonly kind: 'guid' | 'uri';
   /** The OAuth scope to request, always "<audience>/.default". */
   readonly scope: string;
-  /** Application id to authenticate as, when the audience implies one. */
-  readonly clientId: string | undefined;
+  /** Application id to authenticate as when the profile names none. */
+  readonly defaultClientId: string;
+}
+
+function defaultClientId(audience: string): string {
+  const own = audienceApplicationId(audience);
+  return own && MICROSOFT_AUDIENCES.has(own) ? own : AZURE_VPN_CLIENT_ID;
 }
 
 export function validateAudience(value: string, field = 'audience'): ParsedAudience {
@@ -317,7 +340,7 @@ export function validateAudience(value: string, field = 'audience'): ParsedAudie
       value: normalised,
       kind: 'guid',
       scope: `${normalised}/.default`,
-      clientId: normalised,
+      defaultClientId: defaultClientId(normalised),
     };
   }
 
@@ -353,14 +376,12 @@ export function validateAudience(value: string, field = 'audience'): ParsedAudie
   }
 
   const trimmed = raw.replace(/\/+$/, '');
-  // An app ID URI may embed the client GUID, as in api://<guid>.
-  const embedded = trimmed.split('/').pop() ?? '';
 
   return {
     value: trimmed,
     kind: 'uri',
     scope: `${trimmed}/.default`,
-    clientId: GUID.test(embedded) ? embedded.toLowerCase() : undefined,
+    defaultClientId: defaultClientId(trimmed),
   };
 }
 
