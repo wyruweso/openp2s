@@ -6,7 +6,8 @@
  * VPN client is a reliable way to introduce a credential bug.
  *
  * The interface exists so the file backend can be swapped for the Secret
- * Service without any other module changing.
+ * Service without any other module changing - see secretServiceStore.ts and
+ * select.ts, which picks between them.
  */
 
 export interface TokenCacheStore {
@@ -15,4 +16,6 @@ export interface TokenCacheStore {
   delete(key: string): Promise<void>;
   /** Every key this store holds. Used by `auth status` and `auth clear --all`. */
   list(): Promise<string[]>;
+  /** Where sessions are kept, for messages. */
+  location?(): Promise<string>;
 }

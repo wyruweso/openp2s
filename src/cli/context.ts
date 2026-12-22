@@ -10,6 +10,12 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FileTokenCacheStore } from '../auth/cache/fileStore.ts';
+import {
+  SecretServiceTokenCacheStore,
+  secretServiceAvailable,
+  systemSecretTool,
+} from '../auth/cache/secretServiceStore.ts';
+import { LazyTokenCacheStore, chooseTokenStore, tokenStoreMode } from '../auth/cache/select.ts';
 import type { TokenCacheStore } from '../auth/cache/store.ts';
 import { openInBrowser } from '../auth/browser.ts';
 import type { InteractiveFlow } from '../auth/entra.ts';
@@ -81,9 +87,19 @@ export function createDnsConfigurator(context: CommandContext): SystemdResolvedC
 }
 
 export function createCacheStore(context: CommandContext): TokenCacheStore {
+  const mode = tokenStoreMode(process.env);
   ensurePrivateDir(context.paths.stateDir);
   ensurePrivateDir(context.paths.cacheDir);
-  return new FileTokenCacheStore({ directory: context.paths.cacheDir });
+  const secretTool = systemSecretTool();
+  return new LazyTokenCacheStore(() =>
+    chooseTokenStore({
+      mode,
+      keyring: () => new SecretServiceTokenCacheStore(secretTool),
+      keyringAvailable: () => secretServiceAvailable(secretTool),
+      file: () => new FileTokenCacheStore({ directory: context.paths.cacheDir }),
+      fileLocation: context.paths.cacheDir,
+    }),
+  );
 }
 
 export interface AuthOverrides {

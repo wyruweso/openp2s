@@ -201,6 +201,10 @@ openp2s auth clear azurevpnconfig.xml   # forget this profile's session
 openp2s auth clear --all                # forget every cached session
 ```
 
+The session is cached in a file only you can read. To keep it in the system
+keyring instead, set `OPENP2S_TOKEN_STORE=keyring` — see
+[docs/SECURITY.md](docs/SECURITY.md).
+
 ## Split DNS
 
 Azure P2S profiles may specify private DNS servers and search domains. OpenP2S

@@ -4,12 +4,12 @@ What OpenP2S stores, what it protects, and what it does not.
 
 ## Sensitive data
 
-| Material                        | Where                                 | Permissions            | Survives reboot |
-| ------------------------------- | ------------------------------------- | ---------------------- | --------------- |
-| Entra access token              | process memory                        | —                      | no              |
-| Credential file (fallback only) | `/run/user/$UID/openp2s/credentials`  | `0600` in a `0700` dir | no (tmpfs)      |
-| Generated OpenVPN config        | `/run/user/$UID/openp2s/openvpn.conf` | `0600` in a `0700` dir | no (tmpfs)      |
-| Entra token cache               | `~/.local/state/openp2s/cache/`       | `0600` in a `0700` dir | **yes**         |
+| Material                        | Where                                              | Permissions                                              | Survives reboot |
+| ------------------------------- | -------------------------------------------------- | -------------------------------------------------------- | --------------- |
+| Entra access token              | process memory                                     | —                                                        | no              |
+| Credential file (fallback only) | `/run/user/$UID/openp2s/credentials`               | `0600` in a `0700` dir                                   | no (tmpfs)      |
+| Generated OpenVPN config        | `/run/user/$UID/openp2s/openvpn.conf`              | `0600` in a `0700` dir                                   | no (tmpfs)      |
+| Entra token cache               | system keyring, or `~/.local/state/openp2s/cache/` | keyring: encrypted at rest; file: `0600` in a `0700` dir | **yes**         |
 
 The access token is normally delivered to OpenVPN over a private Unix socket
 and is never written to disk. If the OpenVPN in use does not support that
@@ -27,6 +27,18 @@ as key material.
 
 The token cache holds a refresh token and is the one item that survives a
 reboot. Remove it with `openp2s auth clear`.
+
+`OPENP2S_TOKEN_STORE` sets where it is kept:
+
+- `file` (the default): the `0600` file.
+- `keyring`: the system keyring, such as GNOME Keyring or KWallet. If none is
+  available, OpenP2S stops rather than write the file.
+- `memory`: nothing is kept, and every connect signs in again.
+
+Set it for every `openp2s` command, for example in your shell profile, so that
+`auth status` and `auth clear` look in the same place. The keyring needs
+`secret-tool` from `libsecret-tools`. The first use moves an existing session
+out of the file. To go back to the file, run `openp2s auth clear --all` first.
 
 When the profile enables group authentication, the same protections apply to
 both the VPN access token and the Microsoft Graph access token. MSAL caches
@@ -149,9 +161,10 @@ security boundary. Depending on your system's protections, such a process may
 be able to read these files, the token cache, or OpenP2S's own memory. OpenP2S
 does not defend against code already running as you.
 
-The token cache is a `0600` file, not a desktop keyring. It is not encrypted
-at rest, so it is readable by anything that can read your home directory —
-including a backup of it.
+By default the token cache is a `0600` file that is not encrypted at rest, so it
+is readable by anything that can read your home directory — including a backup of
+it. With `OPENP2S_TOKEN_STORE=keyring` it is encrypted at rest instead, but while
+the keyring is unlocked, code running as you can still ask for it.
 
 ## Reporting vulnerabilities
 
