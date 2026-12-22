@@ -217,6 +217,35 @@ describe('ManagementServer: protocol', () => {
     client.close();
   });
 
+  it('waits before a retry for as long as OpenVPN asks', async () => {
+    await startServer('short');
+    const client = new FakeOpenVpnClient();
+    await client.connect(socketPath);
+    await client.until(() => client.received.includes('version 5'));
+
+    const held = Date.now();
+    client.send('>HOLD:Waiting for hold release:1');
+    await client.until(() => client.received.includes('hold release'));
+    assert.ok(Date.now() - held >= 900, 'released too early');
+    client.close();
+  });
+
+  it('retries at once on request', async () => {
+    const created = await startServer('short');
+    const client = new FakeOpenVpnClient();
+    await client.connect(socketPath);
+    await client.until(() => client.received.includes('version 5'));
+
+    client.send('>HOLD:Waiting for hold release:30');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(!client.received.includes('hold release'));
+
+    created.requestReconnect();
+    await client.until(() => client.received.includes('hold release'));
+    assert.ok(!client.received.includes('signal SIGUSR1'), 'a held OpenVPN needs no restart');
+    client.close();
+  });
+
   it('restarts the tunnel on request, without stopping OpenVPN', async () => {
     const created = await startServer('short');
     const client = new FakeOpenVpnClient();

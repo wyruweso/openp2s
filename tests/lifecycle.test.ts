@@ -961,6 +961,22 @@ describe('a tunnel that drops and comes back', () => {
     assert.deepEqual(dns.reverted, ['tun1']);
   });
 
+  it('warns once per outage, however many retries it takes', async () => {
+    const { connection, dns, spawner, warnings } = build();
+    await connection.connect();
+    const retry = 'SIGUSR1[soft,connection-reset] received, process restarting';
+    const drops = (): number => warnings.filter((warning) => /tunnel dropped/.test(warning)).length;
+
+    spawner.process.emitLog([retry, retry, ...RECONNECT_LOG]);
+    await until(() => dns.configured.length === 2);
+    assert.equal(drops(), 1);
+
+    spawner.process.emitLog(SECOND_RECONNECT_LOG);
+    await until(() => dns.configured.length === 3);
+    assert.equal(drops(), 2);
+    await connection.disconnect();
+  });
+
   it('warns loudly when DNS cannot be restored, and keeps the tunnel', async () => {
     const dns = new FakeDns();
     const { connection, spawner, warnings } = build({ dns });

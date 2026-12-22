@@ -116,6 +116,8 @@ export class ManagementServer {
   private buffer = '';
   private authFailed = false;
   private credentialsSent = false;
+  private retryTimer: NodeJS.Timeout | undefined;
+  private skipNextWait = false;
 
   constructor(options: ManagementServerOptions) {
     this.options = options;
@@ -201,6 +203,7 @@ export class ManagementServer {
       /* OpenVPN exiting closes this; not worth surfacing. */
     });
     socket.on('close', () => {
+      clearTimeout(this.retryTimer);
       this.connection = undefined;
     });
 
@@ -227,7 +230,18 @@ export class ManagementServer {
 
   /** Ask OpenVPN to drop its connection and make a new one. */
   requestReconnect(): void {
+    if (this.retryTimer) {
+      this.releaseHold();
+      return;
+    }
+    this.skipNextWait = true;
     this.send('signal SIGUSR1');
+  }
+
+  private releaseHold(): void {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.send('hold release');
   }
 
   /** Answer a credential request: the first token, then a current one. */
@@ -288,8 +302,16 @@ export class ManagementServer {
 
     if (line.startsWith('>HOLD:')) {
       // We start OpenVPN held so the management connection is definitely
-      // established before it tries to authenticate.
-      this.send('hold release');
+      // established before it tries to authenticate. It is held again before
+      // each retry, and leaves the wait it asks for to us.
+      const seconds = this.skipNextWait ? 0 : Number(/:(\d+)$/.exec(line)?.[1] ?? 0);
+      this.skipNextWait = false;
+      if (seconds === 0) {
+        this.releaseHold();
+      } else {
+        this.retryTimer = setTimeout(() => this.releaseHold(), seconds * 1000);
+        this.retryTimer.unref();
+      }
       return;
     }
 
