@@ -634,6 +634,27 @@ describe('lifecycle: cleanup on failure', () => {
     );
   });
 
+  it('explains a binary the loader could not start', async () => {
+    const spawner = new FakeSpawner({
+      script: [
+        '/usr/lib/openp2s/openvpn: error while loading shared libraries: libssl.so.3: ' +
+          'cannot open shared object file: No such file or directory',
+      ],
+      exitAfterScript: 127,
+    });
+    const { connection } = build({ spawner });
+
+    await assert.rejects(
+      () => connection.connect(),
+      (error: unknown) => {
+        const hint = (error as { hint?: string }).hint ?? '';
+        assert.match(hint, /libssl\.so\.3 is not installed/);
+        assert.match(hint, /scripts\/build-openvpn\.sh/);
+        return true;
+      },
+    );
+  });
+
   it('explains a TLS handshake failure', async () => {
     const spawner = new FakeSpawner({ script: TLS_ERROR_LOG, exitAfterScript: 1 });
     const { connection } = build({ spawner });

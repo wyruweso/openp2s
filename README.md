@@ -88,6 +88,23 @@ sudo install -D -m 0755 openvpn-openp2s  /usr/local/lib/openp2s/openvpn
 sudo install -D -m 0644 BUILDINFO        /usr/local/lib/openp2s/BUILDINFO
 ```
 
+### Systems without OpenSSL 3
+
+The released OpenVPN needs OpenSSL 3. Where only OpenSSL 4 is available, as on
+Fedora 45, build it on that system:
+
+```bash
+sudo dnf install git gcc make patch pkgconf openssl-devel libcap-ng-devel
+git clone --branch v<version> https://github.com/wyruweso/openp2s.git
+cd openp2s
+scripts/build-openvpn.sh
+sudo install -D -m 0755 build/openvpn/sbin/openvpn    /usr/local/lib/openp2s/openvpn
+sudo install -D -m 0644 build/openvpn/sbin/BUILDINFO  /usr/local/lib/openp2s/BUILDINFO
+```
+
+If you run the portable bundle in place, replace `openvpn-openp2s` and
+`BUILDINFO` in it instead.
+
 ## Commands
 
 | Command      | What it does                                         |

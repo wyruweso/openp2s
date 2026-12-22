@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { OpenP2SError } from '../errors.ts';
+import type { CommandRunner } from '../platform/exec.ts';
 
 export interface OpenVpnBinary {
   readonly path: string;
@@ -170,4 +171,46 @@ export function locateOpenVpnBinary(options: LocateOptions): OpenVpnBinary {
     userPassLen: Number(trusted['user_pass_len'] ?? (provenanceKnown ? 4096 : 128)),
     patchStack: trusted['patch_stack'],
   };
+}
+
+/** The dynamic loader's complaint, if that is why the program did not start. */
+export function describeLoaderFailure(output: string): string | undefined {
+  const missing = /error while loading shared libraries: ([^\s:]+): cannot open/.exec(output);
+  if (missing) return `${missing[1]} is not installed`;
+
+  const outdated = /: version [`']([^`'\s]+)' not found \(required by /.exec(output);
+  if (outdated) return `the installed libraries do not provide ${outdated[1]}`;
+
+  return undefined;
+}
+
+export const REBUILD_HINT =
+  'This OpenVPN was built for other library versions, usually another major\n' +
+  'version of OpenSSL. Build it on this system from the OpenP2S source:\n\n' +
+  '    scripts/build-openvpn.sh\n' +
+  '    openp2s connect <profile> --openvpn-binary build/openvpn/sbin/openvpn';
+
+/** Reports loader failures only. The real run describes anything else better. */
+export async function findLoaderFailure(
+  path: string,
+  runner: CommandRunner,
+): Promise<string | undefined> {
+  try {
+    const result = await runner.run(path, ['--version'], {
+      timeoutMs: 5_000,
+      env: { LC_ALL: 'C' },
+    });
+    return result.code === 0 ? undefined : describeLoaderFailure(result.stderr);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function requireLoadableBinary(path: string, runner: CommandRunner): Promise<void> {
+  const failure = await findLoaderFailure(path, runner);
+  if (failure) {
+    throw new OpenP2SError(`${path} cannot start on this system: ${failure}`, {
+      hint: REBUILD_HINT,
+    });
+  }
 }
