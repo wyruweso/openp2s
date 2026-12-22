@@ -12,7 +12,11 @@ import { describe, it } from 'node:test';
 import { AzureProfileParser } from '../src/profile/parser.ts';
 import { resolveAuthIdentity } from '../src/cli/context.ts';
 import { ProfileError } from '../src/errors.ts';
-import { validateAudience, validateTenantUrl } from '../src/profile/validate.ts';
+import {
+  AZURE_VPN_CLIENT_ID,
+  validateAudience,
+  validateTenantUrl,
+} from '../src/profile/validate.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const parser = new AzureProfileParser();
@@ -425,10 +429,48 @@ describe('which application to sign in as', () => {
   const withAad = (extra: string): string =>
     fixture('azure-schema').replace('</audience>', `</audience>${extra}`);
 
-  it('uses the audience when nothing else is given, as before', () => {
-    const { auth } = parser.parse(fixture('azure-schema'));
-    assert.equal(auth.clientId, AUDIENCE);
-    assert.equal(auth.scope, `${AUDIENCE}/.default`);
+  const withAudience = (audience: string): string =>
+    fixture('azure-schema').replace(AUDIENCE, audience);
+
+  it("signs in to each of Microsoft's own audiences as itself", () => {
+    for (const audience of [
+      'c632b3df-fb67-4d84-bdcf-b95ad541b5c8',
+      '41b23e61-6c1e-4545-b367-cd054e0ed4b4',
+      '51bb15d4-3a4f-4ebf-9dca-40096fe32426',
+      '538ee9e6-310a-468d-afef-ea97365856a9',
+      '49f817b6-84ae-4cc0-928c-73f27289b3aa',
+    ]) {
+      for (const spelling of [audience, audience.toUpperCase(), `api://${audience}`]) {
+        const { auth } = parser.parse(withAudience(spelling));
+        assert.equal(auth.clientId, audience, spelling);
+      }
+    }
+  });
+
+  it("signs in to a custom audience as Microsoft's Azure VPN Client", () => {
+    for (const audience of [
+      '11111111-2222-3333-4444-555555555555',
+      'api://11111111-2222-3333-4444-555555555555',
+      'https://vpn.contoso.example',
+    ]) {
+      const { auth } = parser.parse(withAudience(audience));
+      assert.equal(auth.clientId, AZURE_VPN_CLIENT_ID, audience);
+      assert.equal(auth.audience, audience);
+      assert.equal(auth.scope, `${audience}/.default`, 'the token is still for the gateway');
+    }
+  });
+
+  it('lets an explicit client id win over that default', () => {
+    const custom = '11111111-2222-3333-4444-555555555555';
+    for (const element of ['applicationid', 'clientid']) {
+      const xml = withAudience(custom).replace(
+        '</audience>',
+        `</audience><${element}>${OVERRIDE}</${element}>`,
+      );
+      assert.equal(parser.parse(xml).auth.clientId, OVERRIDE, element);
+    }
+    const profile = parser.parse(withAudience(custom));
+    assert.equal(resolveAuthIdentity(profile, { clientId: custom }).clientId, custom);
   });
 
   it('signs in as <applicationid>, keeping the scope on the audience', () => {
@@ -472,14 +514,14 @@ describe('which application to sign in as', () => {
     }
   });
 
-  it('supplies the client id a URI audience cannot', () => {
+  it('uses <applicationid> with a URI audience', () => {
     const uri = 'https://vpn.contoso.example';
     const xml = fixture('azure-schema').replace(
       `<audience>${AUDIENCE}</audience>`,
-      `<audience>${uri}</audience><applicationid>${APPLICATION}</applicationid>`,
+      `<audience>${uri}</audience><applicationid>${OVERRIDE}</applicationid>`,
     );
     const { auth } = parser.parse(xml);
-    assert.equal(auth.clientId, APPLICATION);
+    assert.equal(auth.clientId, OVERRIDE);
     assert.equal(auth.scope, `${uri}/.default`);
   });
 

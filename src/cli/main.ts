@@ -18,6 +18,7 @@ import { inspectCommand } from './commands/inspect.ts';
 import { convertCommand } from './commands/convert.ts';
 import { doctorCommand } from './commands/doctor.ts';
 import { probeCommand } from './commands/probe.ts';
+import { reconnectCommand } from './commands/reconnect.ts';
 import { statusCommand } from './commands/status.ts';
 import { Ui } from './ui.ts';
 
@@ -147,6 +148,13 @@ export function buildProgram(): Command {
         ...rootOptions(command),
         graceSeconds: parsePositiveInt(options['grace'], '--grace', 5),
       });
+    });
+
+  program
+    .command('reconnect')
+    .description('drop the gateway connection and make a new one, without signing in')
+    .action(async (_options: Record<string, unknown>, command: Command) => {
+      process.exitCode = await reconnectCommand(rootOptions(command));
     });
 
   program

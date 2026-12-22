@@ -1,0 +1,36 @@
+/**
+ * `openp2s reconnect`
+ *
+ * Asks the running `connect` to do it: only that process holds the management
+ * socket, so OpenVPN restarts without sudo.
+ */
+
+import { OpenP2SError } from '../../errors.ts';
+import { isProcessAlive, type SessionRecord } from '../../platform/session.ts';
+import { createContext, type GlobalOptions } from '../context.ts';
+
+export async function reconnectCommand(options: GlobalOptions = {}): Promise<number> {
+  const context = createContext(options);
+  process.kill(reconnectTarget(await context.session.read()), 'SIGUSR2');
+  context.ui.ok('Reconnecting');
+  return 0;
+}
+
+/** The process to signal, or an error saying why there is none. */
+export function reconnectTarget(record: SessionRecord | undefined): number {
+  if (
+    !record ||
+    record.disconnectRequestedAt ||
+    !isProcessAlive(record.openvpnPid, record.openvpnStartTime)
+  ) {
+    throw new OpenP2SError('not connected', { hint: 'Run: openp2s connect <profile>' });
+  }
+
+  const { ownerPid, ownerStartTime } = record;
+  if (ownerStartTime === undefined || !isProcessAlive(ownerPid, ownerStartTime)) {
+    throw new OpenP2SError('this connection does not support reconnecting on request', {
+      hint: 'Run `openp2s disconnect`, then connect again.',
+    });
+  }
+  return ownerPid;
+}

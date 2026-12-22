@@ -15,9 +15,15 @@
 
 import { existsSync } from 'node:fs';
 import { PINNED_ROOT_MESSAGE, pinnedRootSupport, resolveCaPath } from '../../openvpn/ca.ts';
-import { locateOpenVpnBinary } from '../../openvpn/binary.ts';
+import {
+  findLoaderFailure,
+  locateOpenVpnBinary,
+  REBUILD_HINT,
+  type OpenVpnBinary,
+} from '../../openvpn/binary.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
 import { toRoutingDomain } from '../../network/dns.ts';
+import type { CommandRunner } from '../../platform/exec.ts';
 import { isProcessAlive } from '../../platform/session.ts';
 import type { AzureVpnProfile } from '../../profile/types.ts';
 import { createContext, loadProfile, type CommandContext, type GlobalOptions } from '../context.ts';
@@ -201,23 +207,43 @@ async function environmentChecks(
 
   checks.push(caCheck(options.ca, gateways));
 
+  checks.push(
+    await binaryCheck(context.runner, () => locateOpenVpnBinary({ repoRoot: context.repoRoot })),
+  );
+
+  return checks;
+}
+
+export async function binaryCheck(
+  runner: CommandRunner,
+  locate: () => OpenVpnBinary,
+): Promise<Check> {
+  let binary: OpenVpnBinary;
   try {
-    const binary = locateOpenVpnBinary({ repoRoot: context.repoRoot });
-    checks.push({
-      status: 'ok',
-      label: 'OpenP2S OpenVPN binary is built',
-      detail: `${binary.upstreamVersion ?? '?'} + ${binary.patchStack ?? 'patch'}`,
-    });
+    binary = locate();
   } catch (error) {
-    checks.push({
+    return {
       status: 'fail',
       label: 'OpenP2S OpenVPN binary is not built',
       detail: error instanceof Error ? error.message.split('\n')[0] : undefined,
       fix: 'scripts/build-openvpn.sh',
-    });
+    };
   }
 
-  return checks;
+  const failure = await findLoaderFailure(binary.path, runner);
+  if (failure) {
+    return {
+      status: 'fail',
+      label: 'OpenP2S OpenVPN binary cannot start on this system',
+      detail: failure,
+      fix: REBUILD_HINT.replaceAll('\n', '\n    '),
+    };
+  }
+  return {
+    status: 'ok',
+    label: 'OpenP2S OpenVPN binary is built',
+    detail: `${binary.upstreamVersion ?? '?'} + ${binary.patchStack ?? 'patch'}`,
+  };
 }
 
 async function profileChecks(context: CommandContext, profile: AzureVpnProfile): Promise<Check[]> {

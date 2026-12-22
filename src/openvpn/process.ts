@@ -16,6 +16,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { isIP } from 'node:net';
 import { redact, TunnelError } from '../errors.ts';
+import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
 
 /**
  * How far the connection got.
@@ -227,6 +228,7 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   private process: SpawnedProcess | undefined;
   private buffer = '';
   private connected = false;
+  private dropped = false;
   private exited = false;
   private exitInfo: { code: number | null; signal: string | null } | undefined;
   private readonly recentLines: string[] = [];
@@ -391,6 +393,10 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   private diagnose(): string | undefined {
     const tail = this.recentLines.join('\n');
 
+    // Can still happen after requireLoadableBinary(): sudo drops LD_LIBRARY_PATH.
+    const loader = describeLoaderFailure(tail);
+    if (loader) return `OpenVPN could not start: ${loader}.\n${REBUILD_HINT}`;
+
     const mismatch = PATTERNS.certNameMismatch.exec(tail);
     if (mismatch) {
       return (
@@ -517,7 +523,9 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
       return;
     }
 
-    if (this.connected && PATTERNS.restarting.test(line)) {
+    // Once per outage, not once per retry.
+    if (this.connected && !this.dropped && PATTERNS.restarting.test(line)) {
+      this.dropped = true;
       this.emit('restarting');
     }
 
@@ -537,6 +545,7 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
 
     if (PATTERNS.completed.test(line)) {
       if (this.connected) {
+        this.dropped = false;
         this.emit('reconnected', this.details);
       } else {
         this.connected = true;

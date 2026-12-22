@@ -27,6 +27,7 @@ import { groupTokenWarning } from '../../auth/groupToken.ts';
 import { tokenStoreMode } from '../../auth/cache/select.ts';
 import type { TokenCacheStore } from '../../auth/cache/store.ts';
 import { AuthError } from '../../errors.ts';
+import { audienceApplicationId } from '../../profile/validate.ts';
 import {
   createAuthenticator,
   createCacheStore,
@@ -335,9 +336,17 @@ export async function authClearCommand(options: AuthClearOptions = {}): Promise<
 
   const profile = await loadProfile(options.profile);
   // A store operation, not an auth operation: no MSAL client is needed.
+  const identity = resolveAuthIdentity(profile, options);
+  const identities = [identity];
+  // OpenP2S 0.3.0 and older signed in to a custom audience as itself.
+  const formerClientId = audienceApplicationId(identity.audience);
+  if (!options.clientId && formerClientId) {
+    identities.push({ ...identity, clientId: formerClientId });
+  }
+
   // Every key the identity could live under: "forget this profile" means all
   // of it, whichever flow or version wrote it.
-  for (const ref of cacheKeysForIdentity(resolveAuthIdentity(profile, options))) {
+  for (const ref of identities.flatMap(cacheKeysForIdentity)) {
     await store.delete(ref.key);
   }
 
