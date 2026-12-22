@@ -217,6 +217,17 @@ describe('ManagementServer: protocol', () => {
     client.close();
   });
 
+  it('restarts the tunnel on request, without stopping OpenVPN', async () => {
+    const created = await startServer('short');
+    const client = new FakeOpenVpnClient();
+    await client.connect(socketPath);
+    await client.until(() => client.received.includes('version 5'));
+
+    created.requestReconnect();
+    await client.until(() => client.received.includes('signal SIGUSR1'));
+    client.close();
+  });
+
   it('sends a long token as base64 lines terminated by END', async () => {
     await startServer(LONG_TOKEN);
     const client = new FakeOpenVpnClient();

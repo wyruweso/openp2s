@@ -95,6 +95,7 @@ sudo install -D -m 0644 BUILDINFO        /usr/local/lib/openp2s/BUILDINFO
 | `connect`    | Connect to the VPN. Runs in the foreground.          |
 | `status`     | Show the current connection (`--json` for scripting) |
 | `disconnect` | Disconnect and clean up                              |
+| `reconnect`  | Make a new gateway connection without signing in     |
 | `inspect`    | Show what OpenP2S reads from a profile               |
 | `doctor`     | Check local requirements and configuration           |
 | `probe`      | Test the gateway without creating a tunnel           |
@@ -205,6 +206,26 @@ openp2s doctor azurevpnconfig.xml --dns-probe myhost.privatelink.example
 `doctor` resolves that name through the VPN interface only and reports whether
 the result is a private address. The hostname must be supplied explicitly
 because the VPN profile does not contain one.
+
+### The tunnel is up but traffic has stopped
+
+If the gateway sends no keepalive, OpenVPN can take about 15 minutes to notice a
+connection that died with the network. Reconnect at once from another terminal:
+
+```bash
+openp2s reconnect
+```
+
+Applying split DNS again may ask for your `sudo` password in the terminal that
+runs `connect`.
+
+To have Linux give up on dead connections after about 100 seconds instead, lower
+`tcp_retries2`. This affects every TCP connection on the machine:
+
+```bash
+echo 'net.ipv4.tcp_retries2 = 8' | sudo tee /etc/sysctl.d/90-openp2s.conf
+sudo sysctl --system
+```
 
 ## Why does OpenP2S bundle OpenVPN?
 

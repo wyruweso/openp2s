@@ -225,6 +225,11 @@ export class ManagementServer {
     this.connection?.write(`${command}\n`);
   }
 
+  /** Ask OpenVPN to drop its connection and make a new one. */
+  requestReconnect(): void {
+    this.send('signal SIGUSR1');
+  }
+
   /** Answer a credential request: the first token, then a current one. */
   private answerCredentialRequest(): void {
     const { refreshPassword } = this.options;

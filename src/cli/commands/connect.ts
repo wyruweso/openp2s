@@ -320,6 +320,8 @@ async function runConnect(
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   process.once('SIGHUP', shutdown);
+  // Sent by `openp2s reconnect`.
+  process.on('SIGUSR2', () => connection.requestReconnect());
 
   const record = await connection.connect();
 

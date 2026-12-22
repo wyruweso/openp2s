@@ -41,6 +41,8 @@ export interface SessionRecord {
   readonly disconnectRequestedAt?: string | undefined;
   /** pid of the openp2s process that owns this session. */
   readonly ownerPid: number;
+  /** Set only by an owner that handles SIGUSR2, which would kill an older version. */
+  readonly ownerStartTime?: number | undefined;
   readonly interfaceName: string | undefined;
   readonly assignedAddress: string | undefined;
   readonly dnsServers: readonly string[];
