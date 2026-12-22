@@ -16,9 +16,6 @@ export interface TokenCacheStore {
   delete(key: string): Promise<void>;
   /** Every key this store holds. Used by `auth status` and `auth clear --all`. */
   list(): Promise<string[]>;
-  /**
-   * Where sessions are kept, for messages. Optional so that a store with
-   * nothing to say, such as a test fake, need not invent an answer.
-   */
+  /** Where sessions are kept, for messages. */
   location?(): Promise<string>;
 }

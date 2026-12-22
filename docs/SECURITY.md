@@ -28,19 +28,17 @@ as key material.
 The token cache holds a refresh token and is the one item that survives a
 reboot. Remove it with `openp2s auth clear`.
 
-Where it is kept is set by `OPENP2S_TOKEN_STORE`:
+`OPENP2S_TOKEN_STORE` sets where it is kept:
 
-- `auto` (the default): the system keyring when a Secret Service such as
-  GNOME Keyring or KWallet answers, otherwise the `0600` file.
-- `keyring`: the system keyring only. If none is available, OpenP2S stops
-  rather than write the file.
-- `file`: always the `0600` file.
+- `file` (the default): the `0600` file.
+- `keyring`: the system keyring, such as GNOME Keyring or KWallet. If none is
+  available, OpenP2S stops rather than write the file.
 - `memory`: nothing is kept, and every connect signs in again.
 
-The keyring is reached through `secret-tool` (libsecret-tools); the cache
-only travels on its standard input and output. A session left in the file
-by an earlier version is moved into the keyring on first use, and the file
-is deleted.
+Set it for every `openp2s` command, for example in your shell profile, so that
+`auth status` and `auth clear` look in the same place. The keyring needs
+`secret-tool` from `libsecret-tools`. The first use moves an existing session
+out of the file. To go back to the file, run `openp2s auth clear --all` first.
 
 When the profile enables group authentication, the same protections apply to
 both the VPN access token and the Microsoft Graph access token. MSAL caches
@@ -163,13 +161,10 @@ security boundary. Depending on your system's protections, such a process may
 be able to read these files, the token cache, or OpenP2S's own memory. OpenP2S
 does not defend against code already running as you.
 
-With a keyring, the token cache is encrypted at rest with your login
-password, so a copy of your home directory or disk does not carry a usable
-refresh token. While the keyring is unlocked, code running as you can still
-ask for it. Without a keyring the cache is a `0600` file that is not
-encrypted at rest, and is readable by anything that can read your home
-directory — including a backup of it. `OPENP2S_TOKEN_STORE=keyring` refuses
-that fallback.
+By default the token cache is a `0600` file that is not encrypted at rest, so it
+is readable by anything that can read your home directory — including a backup of
+it. With `OPENP2S_TOKEN_STORE=keyring` it is encrypted at rest instead, but while
+the keyring is unlocked, code running as you can still ask for it.
 
 ## Reporting vulnerabilities
 

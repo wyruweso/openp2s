@@ -86,14 +86,7 @@ export function createDnsConfigurator(context: CommandContext): SystemdResolvedC
   });
 }
 
-/**
- * The token cache: the system keyring when one answers, otherwise the 0600
- * file, unless OPENP2S_TOKEN_STORE says otherwise. The choice is made on
- * first use, so a command that never touches the cache never probes the
- * keyring. See src/auth/cache/select.ts.
- */
 export function createCacheStore(context: CommandContext): TokenCacheStore {
-  // Read before anything else, so a bad value fails fast whatever the mode.
   const mode = tokenStoreMode(process.env);
   ensurePrivateDir(context.paths.stateDir);
   ensurePrivateDir(context.paths.cacheDir);

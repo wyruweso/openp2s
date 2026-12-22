@@ -26,7 +26,7 @@ function options(
   const keyringStore = new MemoryTokenCacheStore();
   const fileStore = new MemoryTokenCacheStore();
   return {
-    mode: 'auto',
+    mode: 'keyring',
     keyring: () => keyringStore,
     keyringAvailable: () => Promise.resolve(overrides.available ?? true),
     file: () => fileStore,
@@ -38,9 +38,9 @@ function options(
 }
 
 describe('tokenStoreMode', () => {
-  it('defaults to auto', () => {
-    assert.equal(tokenStoreMode({}), 'auto');
-    assert.equal(tokenStoreMode({ OPENP2S_TOKEN_STORE: ' ' }), 'auto');
+  it('defaults to the file', () => {
+    assert.equal(tokenStoreMode({}), 'file');
+    assert.equal(tokenStoreMode({ OPENP2S_TOKEN_STORE: ' ' }), 'file');
   });
 
   it('accepts the documented modes, in any case', () => {
@@ -55,23 +55,20 @@ describe('tokenStoreMode', () => {
 });
 
 describe('chooseTokenStore', () => {
-  it('uses the keyring in auto mode when one answers', async () => {
+  it('uses the keyring when asked to and one answers', async () => {
     const choice = await chooseTokenStore(options());
     assert.equal(choice.location, KEYRING_LOCATION);
   });
 
-  it('falls back to the file in auto mode when no keyring answers', async () => {
-    const opts = options({ available: false });
+  it('uses the file in file mode', async () => {
+    const opts = options({ mode: 'file' });
     const choice = await chooseTokenStore(opts);
     assert.equal(choice.store, opts.fileStore);
     assert.equal(choice.location, opts.fileLocation);
   });
 
   it('refuses to fall back to the file in keyring mode', async () => {
-    await assert.rejects(
-      chooseTokenStore(options({ mode: 'keyring', available: false })),
-      OpenP2SError,
-    );
+    await assert.rejects(chooseTokenStore(options({ available: false })), OpenP2SError);
   });
 
   it('never probes the keyring in file or memory mode', async () => {

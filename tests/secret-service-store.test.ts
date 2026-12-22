@@ -45,14 +45,17 @@ function fakeSecretTool({ working = true } = {}): FakeKeyring {
     const key = attributesOf(rest);
     switch (command) {
       case 'store':
-        entries.set(key, input ?? '');
+        entries.set(key, (input ?? '').slice(0, 8192));
         return Promise.resolve(ok());
       case 'lookup': {
         const value = entries.get(key);
         return Promise.resolve(value === undefined ? missing : ok(value));
       }
-      case 'clear':
-        return Promise.resolve(entries.delete(key) ? ok() : missing);
+      case 'clear': {
+        const matching = [...entries.keys()].filter((entry) => `${entry} `.startsWith(`${key} `));
+        for (const entry of matching) entries.delete(entry);
+        return Promise.resolve(matching.length > 0 ? ok() : missing);
+      }
       case 'search': {
         const wanted = attributesOf(rest.filter((arg) => arg !== '--all'));
         // Like libsecret 0.21: attributes on stderr, everything else on stdout.
@@ -96,6 +99,24 @@ describe('SecretServiceTokenCacheStore', () => {
     assert.equal(await store.load(KEY), blob);
   });
 
+  it('round-trips a cache larger than secret-tool stores in one entry', async () => {
+    const store = new SecretServiceTokenCacheStore(fakeSecretTool().run);
+    const large = JSON.stringify({ name: 'Zoë', secret: 'x'.repeat(20_000) });
+    await store.save(KEY, large);
+    assert.equal(await store.load(KEY), large);
+
+    await store.save(KEY, '{}');
+    assert.equal(await store.load(KEY), '{}');
+  });
+
+  it('treats a partly written session as missing', async () => {
+    const keyring = fakeSecretTool();
+    const store = new SecretServiceTokenCacheStore(keyring.run);
+    await store.save(KEY, 'x'.repeat(20_000));
+    keyring.entries.delete([...keyring.entries.keys()].at(-1) ?? '');
+    assert.equal(await store.load(KEY), undefined);
+  });
+
   it('passes the blob on stdin only, never in an argument', async () => {
     const keyring = fakeSecretTool();
     const store = new SecretServiceTokenCacheStore(keyring.run);
@@ -103,10 +124,10 @@ describe('SecretServiceTokenCacheStore', () => {
     await store.save(KEY, token);
 
     const storeCall = keyring.calls.find((call) => call.args[0] === 'store');
-    assert.equal(storeCall?.input, token);
-    for (const call of keyring.calls) {
-      for (const arg of call.args)
-        assert.ok(!arg.includes(token), `token leaked into argv: ${arg}`);
+    const encoded = Buffer.from(token).toString('base64');
+    assert.ok(storeCall?.input?.endsWith(encoded));
+    for (const arg of keyring.calls.flatMap((call) => call.args)) {
+      assert.ok(!arg.includes(token) && !arg.includes(encoded), `token leaked into argv: ${arg}`);
     }
   });
 

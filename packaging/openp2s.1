@@ -85,13 +85,9 @@ fallback described under
 is used, the temporary credentials file lives here too, mode 0600.
 .TP
 .I ~/.local/state/openp2s/cache/
-Persistent Entra token cache, used when no system keyring (Secret Service) is
-available or when
-.B OPENP2S_TOKEN_STORE=file
-is set. The directory is mode 0700; the files in it are mode 0600 and are not
-encrypted at rest. With a keyring the cache is kept there instead, encrypted
-at rest; a session found in this directory is moved into the keyring and the
-file deleted.
+Persistent Entra token cache, unless
+.B OPENP2S_TOKEN_STORE
+says otherwise. The directory is mode 0700; the files in it are mode 0600.
 .TP
 .I /usr/lib/openp2s/openvpn
 The patched OpenVPN binary.
@@ -190,14 +186,14 @@ refuses a gateway whose name it cannot work out.
 .TP
 .B OPENP2S_TOKEN_STORE
 Where the token cache is kept:
-.B auto
-(the default; the system keyring when one answers, otherwise the file),
-.B keyring
-(the keyring only; stop rather than write the file),
 .B file
+(the default),
+.B keyring
+(the system keyring; stop if there is none)
 or
 .B memory
-(nothing kept; sign in on every connect).
+(nothing kept; sign in on every connect). An existing session is moved from the
+file to the keyring on first use.
 .SH EXIT STATUS
 .TP
 .B 0

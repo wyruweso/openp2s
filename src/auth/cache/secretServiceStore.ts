@@ -1,27 +1,13 @@
 /**
- * Token cache kept in the desktop keyring, through the freedesktop Secret
- * Service (GNOME Keyring, KWallet, KeePassXC).
+ * Token cache kept in the desktop keyring (GNOME Keyring, KWallet), through
+ * secret-tool so that no native module is needed.
  *
- * The keyring is encrypted at rest with the login password, so - unlike the
- * 0600 file - a copy of the home directory, a backup of it or a lost disk
- * does not carry a usable refresh token. It does not protect against code
- * already running as the user while the keyring is unlocked; nothing here
- * does (see docs/SECURITY.md).
- *
- * The keyring is reached through `secret-tool` from libsecret-tools rather
- * than a native module, so the single-executable build stays pure
- * JavaScript. The cache blob only ever travels on secret-tool's stdin and
- * stdout: never in argv, never in the environment, never in a file.
- *
- * secret-tool reports success even when no Secret Service answered (a
- * session with no D-Bus, for instance): `store` exits 0 having stored
- * nothing, and `lookup` behaves as if the entry were missing. So every save
- * is read back, and this store is only chosen after secretServiceAvailable()
- * has written, read and removed a throwaway entry.
+ * secret-tool exits 0 even when it stored nothing or cut the value short, so
+ * every save is read back.
  */
 
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { OpenP2SError } from '../../errors.ts';
 import type { TokenCacheStore } from './store.ts';
 
@@ -38,6 +24,9 @@ const KEY_PATTERN = /^[a-f0-9]{8,64}$/;
  * stderr, while the label and the secret go to stdout (libsecret 0.21).
  */
 const KEY_LINE = /^attribute\.cache-key = ([a-f0-9]{8,64})$/;
+
+/** secret-tool cuts a value at 8192 bytes, and an MSAL cache can be larger. */
+const PART_LENGTH = 8000;
 
 /** Long enough for the user to answer a keyring unlock prompt. */
 const SECRET_TOOL_TIMEOUT_MS = 120_000;
@@ -110,6 +99,10 @@ export function systemSecretTool(command = 'secret-tool'): SecretToolRunner {
     });
 }
 
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
 export class SecretServiceTokenCacheStore implements TokenCacheStore {
   private readonly run: SecretToolRunner;
 
@@ -125,27 +118,45 @@ export class SecretServiceTokenCacheStore implements TokenCacheStore {
   }
 
   async load(key: string): Promise<string | undefined> {
-    const result = await this.run(['lookup', ...this.attributes(key)]);
-    // Exit 1 with no output is secret-tool's "no such entry".
-    if (result.code !== 0 || result.stdout.length === 0) return undefined;
-    return result.stdout;
+    const attributes = this.attributes(key);
+    let entry = '';
+    for (let part = 0; ; part += 1) {
+      const result = await this.run(['lookup', ...attributes, 'part', String(part)]);
+      if (result.code !== 0 || result.stdout.length === 0) break;
+      entry += result.stdout;
+    }
+
+    // An interrupted save fails this check and counts as no session.
+    const [digest, encoded] = entry.split(':');
+    if (encoded === undefined || digest !== sha256(encoded)) return undefined;
+    return Buffer.from(encoded, 'base64').toString('utf8');
   }
 
   async save(key: string, value: string): Promise<void> {
     const attributes = this.attributes(key);
-    const stored = await this.run(
-      ['store', `--label=OpenP2S Entra token cache (${key.slice(0, 8)})`, ...attributes],
-      value,
-    );
-    if (stored.code !== 0) {
-      throw new OpenP2SError('could not save the token cache to the system keyring', {
-        hint: stored.stderr.trim() || undefined,
-      });
+    const encoded = Buffer.from(value, 'utf8').toString('base64');
+    const entry = `${sha256(encoded)}:${encoded}`;
+
+    await this.delete(key);
+    for (let part = 0; part * PART_LENGTH < entry.length; part += 1) {
+      const stored = await this.run(
+        [
+          'store',
+          `--label=OpenP2S Entra session (${key.slice(0, 8)})`,
+          ...attributes,
+          'part',
+          String(part),
+        ],
+        entry.slice(part * PART_LENGTH, (part + 1) * PART_LENGTH),
+      );
+      if (stored.code !== 0) {
+        throw new OpenP2SError('could not save the token cache to the system keyring', {
+          hint: stored.stderr.trim() || undefined,
+        });
+      }
     }
 
-    // secret-tool exits 0 even when nothing was stored; only a read-back counts.
-    const readBack = await this.run(['lookup', ...attributes]);
-    if (readBack.code !== 0 || readBack.stdout !== value) {
+    if ((await this.load(key)) !== value) {
       throw new OpenP2SError('the system keyring did not keep the token cache', {
         hint: 'Check that a Secret Service (GNOME Keyring, KWallet) is running and unlocked.',
       });
@@ -160,9 +171,6 @@ export class SecretServiceTokenCacheStore implements TokenCacheStore {
   async list(): Promise<string[]> {
     const result = await this.run(['search', '--all', 'application', APPLICATION]);
     if (result.code !== 0) return [];
-    // Attribute lines arrive on stderr, the secrets on stdout; both streams
-    // are read in case another libsecret prints everything to one. Only
-    // attribute lines are parsed, and neither stream goes anywhere else.
     const keys = new Set<string>();
     for (const line of `${result.stdout}\n${result.stderr}`.split('\n')) {
       const match = KEY_LINE.exec(line.trim());
@@ -172,13 +180,7 @@ export class SecretServiceTokenCacheStore implements TokenCacheStore {
   }
 }
 
-/**
- * Does a working Secret Service answer in this session?
- *
- * Exit codes cannot tell (see the module comment), so this stores a random
- * value under throwaway attributes, reads it back and removes it. The value
- * is not a secret.
- */
+/** Stores a random value, reads it back and removes it: exit codes prove nothing. */
 export async function secretServiceAvailable(
   run: SecretToolRunner = systemSecretTool(),
 ): Promise<boolean> {
