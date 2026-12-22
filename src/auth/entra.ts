@@ -206,8 +206,12 @@ export function explainAuthFailure(error: unknown, flow?: InteractiveFlow): stri
       'may not be registered here; try passing --client-id explicitly.'
     );
   }
-  if (/\bAADSTS65001\b|consent/i.test(message)) {
-    return 'An administrator must grant consent for the VPN application in this tenant.';
+  if (/\bAADSTS(?:65001|90094|650057)\b|consent/i.test(message)) {
+    return (
+      'This tenant does not allow OpenP2S to sign in as this application. An\n' +
+      "administrator can grant consent for it or authorize it on the gateway's\n" +
+      'application, or you can pass another one with --client-id.'
+    );
   }
   if (/\bAADSTS50076\b|\bAADSTS50079\b|multi-factor/i.test(message)) {
     return 'Multi-factor authentication is required. Complete the sign-in in the browser.';

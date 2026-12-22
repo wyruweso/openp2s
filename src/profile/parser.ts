@@ -335,20 +335,11 @@ export class AzureProfileParser {
     // names the application to sign in as, which Microsoft documents for gateways
     // with a custom audience. The two differ there, and a custom audience may have
     // no redirect address of its own to sign in with. <clientid> is OpenP2S's own
-    // override, so it wins. Nothing is filled in by default: Microsoft's application
-    // id is common, but it isn't right for every gateway.
+    // override, so it wins.
     const explicitClientId = text(child(aad, 'clientid')) ?? text(child(root, 'clientid'));
     const applicationIdText = text(child(aad, 'applicationid'));
     const applicationId = applicationIdText ? validateApplicationId(applicationIdText) : undefined;
-    const clientId = explicitClientId ?? applicationId ?? audience.clientId;
-    if (!clientId) {
-      throw new ProfileError(
-        `profile <audience> is a URI (${audience.value}) and does not imply a client id`,
-        {
-          hint: 'Add <applicationid> to the profile, or pass --client-id with the application id registered for this VPN gateway.',
-        },
-      );
-    }
+    const clientId = explicitClientId ?? applicationId ?? audience.defaultClientId;
 
     // ---- server validation ---------------------------------------------
     const serverValidation = childNode(root, 'servervalidation');
