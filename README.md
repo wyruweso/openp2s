@@ -88,6 +88,23 @@ sudo install -D -m 0755 openvpn-openp2s  /usr/local/lib/openp2s/openvpn
 sudo install -D -m 0644 BUILDINFO        /usr/local/lib/openp2s/BUILDINFO
 ```
 
+### Systems without OpenSSL 3
+
+The released OpenVPN needs OpenSSL 3. Where only OpenSSL 4 is available, as on
+Fedora 45, build it on that system:
+
+```bash
+sudo dnf install git gcc make patch pkgconf openssl-devel libcap-ng-devel
+git clone --branch v<version> https://github.com/wyruweso/openp2s.git
+cd openp2s
+scripts/build-openvpn.sh
+sudo install -D -m 0755 build/openvpn/sbin/openvpn    /usr/local/lib/openp2s/openvpn
+sudo install -D -m 0644 build/openvpn/sbin/BUILDINFO  /usr/local/lib/openp2s/BUILDINFO
+```
+
+If you run the portable bundle in place, replace `openvpn-openp2s` and
+`BUILDINFO` in it instead.
+
 ## Commands
 
 | Command      | What it does                                         |
@@ -153,6 +170,28 @@ phishing: an attacker starts the flow and talks you into approving _their_
 sign-in. Organisations can block it for that reason, so OpenP2S will not
 quietly fall back to it — if the browser flow fails, you are told, and you
 choose.
+
+### Which application signs in
+
+OpenP2S signs in as the application in the profile's `<applicationid>`. Without
+one, it uses Microsoft's Azure VPN Client for a custom audience, and the audience
+itself for the ones Microsoft registered. `openp2s inspect` shows the result as
+`Client ID`.
+
+If sign-in stops at "Need admin approval" or fails with `AADSTS65001` or
+`AADSTS650057`, an administrator can either:
+
+- [authorize the Azure VPN Client](https://learn.microsoft.com/azure/vpn-gateway/point-to-site-entra-register-custom-app)
+  (`c632b3df-fb67-4d84-bdcf-b95ad541b5c8`) on the audience application, or
+- register a public client with the redirect address `http://localhost` and
+  permission to use the audience application's scope. This keeps OpenP2S separate
+  in the sign-in logs and Conditional Access.
+
+```bash
+openp2s connect azurevpnconfig.xml --client-id <application-id>
+```
+
+### Cached sessions
 
 ```bash
 openp2s auth login azurevpnconfig.xml   # sign in without connecting
