@@ -470,6 +470,15 @@ describe('lifecycle: successful connection', () => {
     await connection.disconnect();
   });
 
+  it('accepts reconnect requests only while it holds the management socket', async () => {
+    for (const useCredentialsFile of [false, true]) {
+      const { connection } = build({ useCredentialsFile });
+      const record = await connection.connect();
+      assert.equal(record.ownerStartTime !== undefined, !useCredentialsFile);
+      await connection.disconnect();
+    }
+  });
+
   it('writes the generated config 0600, because it embeds the tls-auth key', async () => {
     const { connection } = build();
     await connection.connect();
@@ -971,6 +980,22 @@ describe('a tunnel that drops and comes back', () => {
 
     await connection.disconnect();
     assert.deepEqual(dns.reverted, ['tun1']);
+  });
+
+  it('warns once per outage, however many retries it takes', async () => {
+    const { connection, dns, spawner, warnings } = build();
+    await connection.connect();
+    const retry = 'SIGUSR1[soft,connection-reset] received, process restarting';
+    const drops = (): number => warnings.filter((warning) => /tunnel dropped/.test(warning)).length;
+
+    spawner.process.emitLog([retry, retry, ...RECONNECT_LOG]);
+    await until(() => dns.configured.length === 2);
+    assert.equal(drops(), 1);
+
+    spawner.process.emitLog(SECOND_RECONNECT_LOG);
+    await until(() => dns.configured.length === 3);
+    assert.equal(drops(), 2);
+    await connection.disconnect();
   });
 
   it('warns loudly when DNS cannot be restored, and keeps the tunnel', async () => {

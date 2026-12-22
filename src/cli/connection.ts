@@ -152,6 +152,11 @@ export class Connection {
     }
   }
 
+  /** Does nothing when credentials come from a file, which has no management socket. */
+  requestReconnect(): void {
+    this.management?.requestReconnect();
+  }
+
   private async run(): Promise<SessionRecord> {
     const { profile, paths, binary, events } = this.options;
 
@@ -287,6 +292,7 @@ export class Connection {
       openvpnPid: tunnel.pid,
       openvpnStartTime: tunnel.pid === undefined ? undefined : processStartTime(tunnel.pid),
       ownerPid: process.pid,
+      ownerStartTime: this.management ? processStartTime(process.pid) : undefined,
       interfaceName: details.interfaceName,
       assignedAddress: details.assignedAddress,
       ...this.dnsFields(dnsServers),

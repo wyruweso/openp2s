@@ -67,6 +67,11 @@ Show the current connection.
 .B disconnect
 Disconnect and clean up.
 .TP
+.B reconnect
+Drop the gateway connection and make a new one, without signing in again. For a
+tunnel that is up but no longer carries traffic. OpenVPN needs no elevation for
+this, but applying split DNS to the new interface does.
+.TP
 .BI "auth login" " profile.xml"
 Sign in and cache the Entra session without connecting.
 .TP

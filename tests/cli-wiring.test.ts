@@ -117,7 +117,17 @@ describe('CLI surface', () => {
       buildProgram()
         .commands.map((command) => command.name())
         .sort(),
-      ['auth', 'connect', 'convert', 'disconnect', 'doctor', 'inspect', 'probe', 'status'].sort(),
+      [
+        'auth',
+        'connect',
+        'convert',
+        'disconnect',
+        'doctor',
+        'inspect',
+        'probe',
+        'reconnect',
+        'status',
+      ].sort(),
     );
   });
 
