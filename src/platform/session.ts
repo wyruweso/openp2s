@@ -54,6 +54,8 @@ export interface SessionRecord {
    * DNS, and `doctor` would skip the very thing that is broken.
    */
   readonly dnsFailure?: string | undefined;
+  /** The tunnel dropped and is not back yet. The interface can outlive it. */
+  readonly reconnecting?: boolean | undefined;
   readonly pushedRoutes: readonly string[];
   readonly includeRoutes: readonly string[];
   readonly account: string | undefined;

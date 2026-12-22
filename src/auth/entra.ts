@@ -28,7 +28,7 @@ import {
   type ICachePlugin,
   type TokenCacheContext,
 } from '@azure/msal-node';
-import { AuthError, describeError } from '../errors.ts';
+import { AuthError, AuthUnreachableError, describeError } from '../errors.ts';
 import { GRAPH_SCOPE, groupCredential, isProfileTenant } from './groupToken.ts';
 import type { EntraAuthConfig } from '../profile/types.ts';
 import {
@@ -120,6 +120,25 @@ export interface MsalClient {
 }
 
 export type { InteractiveFlow };
+
+/** MSAL's codes for a request that got no answer, as opposed to a refusal. */
+const UNREACHABLE_CODES = new Set([
+  'network_error',
+  'endpoints_resolution_error',
+  'openid_config_error',
+  'temporarily_unavailable',
+]);
+
+/** Tells a renewal Entra refused from one it never answered. */
+export function renewalError(
+  cause: unknown,
+  refusal = 'the Entra session can no longer be renewed without signing in',
+): AuthError {
+  const code = (cause as { errorCode?: unknown } | undefined)?.errorCode;
+  return typeof code === 'string' && UNREACHABLE_CODES.has(code)
+    ? new AuthUnreachableError('Entra could not be reached', { cause })
+    : new AuthError(refusal, { cause });
+}
 
 /**
  * The default, and it does not depend on the environment.
@@ -393,9 +412,7 @@ export class EntraAuthenticator implements TokenSource {
     try {
       result = await this.getClient().acquireTokenSilent({ account, scopes: this.scopes });
     } catch (error) {
-      throw new AuthError('the Entra session can no longer be renewed without signing in', {
-        cause: error,
-      });
+      throw renewalError(error);
     }
     if (!result?.accessToken || result.account?.homeAccountId !== session.homeAccountId) {
       throw new AuthError(
@@ -608,7 +625,7 @@ export class EntraAuthenticator implements TokenSource {
         scopes: [GRAPH_SCOPE],
       });
     } catch (error) {
-      throw new AuthError('could not acquire the Microsoft Graph group token', { cause: error });
+      throw renewalError(error, 'could not acquire the Microsoft Graph group token');
     }
     if (
       !group?.account ||

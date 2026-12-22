@@ -16,9 +16,9 @@
  *
  * A live pid alone does not mean a working tunnel: OpenVPN survives a dropped
  * gateway connection and sits in a reconnect loop. So the state is derived
- * from three observations - is the process the one we started, does its
- * interface still exist, and has a disconnect been requested - rather than
- * from the first of them alone.
+ * from four observations - is the process the one we started, does its
+ * interface still exist, has the tunnel dropped, and has a disconnect been
+ * requested - rather than from the first of them alone.
  *
  * Exit codes: 0 connected, 1 anything else. That makes
  * `if openp2s status >/dev/null; then ...` mean what it looks like.
@@ -38,7 +38,7 @@ export interface StatusOptions extends GlobalOptions {
  *
  * - `connected`      process alive, interface present, no disconnect pending
  * - `disconnecting`  a disconnect was requested; the process has not exited yet
- * - `reconnecting`   process alive but its interface is gone
+ * - `reconnecting`   process alive but the tunnel has dropped
  * - `stale`          a record remains for a process that is no longer running
  * - `disconnected`   no record at all
  */
@@ -91,9 +91,10 @@ function humaniseDuration(seconds: number | null): string {
 function deriveState(record: SessionRecord): ConnectionState {
   if (!isProcessAlive(record.openvpnPid, record.openvpnStartTime)) return 'stale';
   if (record.disconnectRequestedAt) return 'disconnecting';
-  // A tunnel with no interface is a tunnel that is not carrying traffic, even
-  // though the process is healthy and will probably recover.
-  if (!record.interfaceName || !interfaceExists(record.interfaceName)) return 'reconnecting';
+  // Neither carries traffic, even though the process is healthy and will
+  // probably recover.
+  if (record.reconnecting || !record.interfaceName || !interfaceExists(record.interfaceName))
+    return 'reconnecting';
   return 'connected';
 }
 
@@ -182,10 +183,7 @@ export async function statusCommand(options: StatusOptions = {}): Promise<number
     case 'reconnecting':
       ui.heading('Reconnecting');
       ui.line();
-      ui.warn(
-        `OpenVPN is running, but the interface ${result.interface ?? 'it created'} is gone; ` +
-          'the tunnel is not carrying traffic',
-      );
+      ui.warn('OpenVPN is running, but the tunnel dropped and is not carrying traffic');
       break;
 
     case 'connected':

@@ -84,6 +84,19 @@ export function toRoutingDomains(suffixes: readonly string[]): string[] {
   return domains;
 }
 
+/** True when a query for any of these hosts would go to the VPN's resolvers. */
+export function dnsCovers(
+  hosts: readonly string[],
+  domains: readonly string[],
+  allDomains: boolean,
+): boolean {
+  const suffixes = toRoutingDomains(domains).map((domain) => domain.slice(1).toLowerCase());
+  return (
+    allDomains ||
+    hosts.some((host) => suffixes.some((suffix) => `.${host.toLowerCase()}`.endsWith(`.${suffix}`)))
+  );
+}
+
 /**
  * The DNS servers to attach to the VPN link: the profile's, then the gateway's.
  *

@@ -46,6 +46,8 @@ export function stageRank(stage: ConnectionStage): number {
 export interface TunnelDetails {
   /** Tunnel interface, e.g. "tun0". Known once the device is opened. */
   interfaceName: string | undefined;
+  /** Changes whenever the interface is a new one, even under the same name. */
+  linkGeneration: number;
   /** Address assigned to us by the gateway. */
   assignedAddress: string | undefined;
   /** Routes the gateway pushed, as they appeared in PUSH_REPLY. */
@@ -217,6 +219,7 @@ export interface OpenVpnEvents {
 export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   readonly details: TunnelDetails = {
     interfaceName: undefined,
+    linkGeneration: 0,
     assignedAddress: undefined,
     pushedRoutes: [],
     pushedDnsServers: [],
@@ -532,12 +535,15 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
 
     const device = PATTERNS.device.exec(line);
     if (device?.[1]) {
+      this.details.linkGeneration += 1;
       this.details.interfaceName = device[1];
       this.reachStage('tun');
     }
 
     const address = PATTERNS.address.exec(line);
     if (address?.[1]) {
+      // Counted here as well: a kernel (DCO) device is announced in other words.
+      this.details.linkGeneration += 1;
       this.details.assignedAddress = address[1];
       if (address[2] && !this.details.interfaceName) {
         this.details.interfaceName = address[2];

@@ -103,6 +103,13 @@ describe('status states', () => {
     assert.equal(code, 1);
   });
 
+  it('reports reconnecting while the tunnel is down but its interface stays', () => {
+    writeSession({ reconnecting: true });
+    const { code, stdout } = status(['--json']);
+    assert.equal((JSON.parse(stdout) as Record<string, unknown>)['state'], 'reconnecting');
+    assert.equal(code, 1);
+  });
+
   it('reports disconnecting once a disconnect has been requested', () => {
     writeSession({ disconnectRequestedAt: new Date().toISOString() });
     const { stdout } = status(['--json']);
