@@ -6,6 +6,7 @@
  * `openp2s disconnect`, via the session record in the runtime directory.
  */
 
+import { resolve } from 'node:path';
 import type { InteractiveFlow } from '../../auth/entra.ts';
 import { OpenP2SError } from '../../errors.ts';
 import {
@@ -99,7 +100,7 @@ export async function connectCommand(
   // "nothing running" and both proceed.
   ensurePrivateDir(paths.runtimeDir);
   const lock = new ConnectionLock(paths.lockFile);
-  const acquisition = await lock.acquire();
+  const acquisition = await lock.acquire(resolve(profilePath));
 
   if (!acquisition.acquired) {
     const existing = await context.session.read();
@@ -253,6 +254,7 @@ async function runConnect(
 
   const connection = new Connection({
     profile,
+    profilePath: resolve(profilePath),
     paths,
     binary,
     caPath: ca.path,

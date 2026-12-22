@@ -59,6 +59,7 @@ export interface SessionRecord {
   readonly pushedRoutes: readonly string[];
   readonly includeRoutes: readonly string[];
   readonly account: string | undefined;
+  readonly profilePath?: string | undefined;
   readonly connectedAt: string;
   /**
    * The OpenVPN that started this tunnel. Recorded, not looked up later: the
@@ -179,6 +180,8 @@ function isSessionRecord(value: unknown): value is SessionRecord {
   }
 
   if (typeof record['ownerPid'] !== 'number') return false;
+  if (record['profilePath'] !== undefined && typeof record['profilePath'] !== 'string')
+    return false;
   if (record['openvpnPid'] !== undefined && typeof record['openvpnPid'] !== 'number') return false;
 
   return true;
