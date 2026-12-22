@@ -28,6 +28,7 @@ import {
   loadProfile,
   type GlobalOptions,
 } from '../context.ts';
+import { handleInterrupts } from '../interrupt.ts';
 import type { Ui } from '../ui.ts';
 
 /**
@@ -312,7 +313,6 @@ async function runConnect(
     return 0;
   };
   const shutdown = (signal: NodeJS.Signals): void => {
-    if (stopping) return;
     stopping = stop(signal).catch(() => {
       lock.release();
       return 1;
@@ -321,9 +321,16 @@ async function runConnect(
     void stopping.then((code) => process.exit(code));
   };
 
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
-  process.once('SIGHUP', shutdown);
+  handleInterrupts(process, {
+    begin: shutdown,
+    acknowledge: (seconds) =>
+      ui.line(`Still disconnecting. If this hangs, Ctrl+C will quit in ${seconds}s.`),
+    quit: () => {
+      ui.warn('quitting before the disconnect finished; OpenVPN may still be running');
+      ui.hint('Run `openp2s disconnect` to finish it, or `openp2s status` to see what remains.');
+      process.exit(TEARDOWN_INCOMPLETE_EXIT);
+    },
+  });
   // Sent by `openp2s reconnect`.
   process.on('SIGUSR2', () => connection.requestReconnect());
 

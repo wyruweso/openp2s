@@ -70,6 +70,7 @@ export async function disconnectCommand(options: DisconnectOptions = {}): Promis
     openvpnPid: record.openvpnPid,
     openvpnStartTime: record.openvpnStartTime,
     interfaceName: record.interfaceName,
+    interfaceIndex: record.interfaceIndex,
     dnsConfigured: record.dnsServers.length > 0,
     artifacts: [
       // Prefer the paths in the record, so a session written by an older

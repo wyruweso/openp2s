@@ -44,6 +44,8 @@ export interface SessionRecord {
   /** Set only by an owner that handles SIGUSR2, which would kill an older version. */
   readonly ownerStartTime?: number | undefined;
   readonly interfaceName: string | undefined;
+  /** Its kernel index, so a later interface of the same name is not taken for it. */
+  readonly interfaceIndex?: number | undefined;
   readonly assignedAddress: string | undefined;
   readonly dnsServers: readonly string[];
   readonly dnsDomains: readonly string[];
@@ -180,6 +182,9 @@ function isSessionRecord(value: unknown): value is SessionRecord {
 
   if (typeof record['ownerPid'] !== 'number') return false;
   if (record['openvpnPid'] !== undefined && typeof record['openvpnPid'] !== 'number') return false;
+
+  const index = record['interfaceIndex'];
+  if (index !== undefined && typeof index !== 'number') return false;
 
   return true;
 }

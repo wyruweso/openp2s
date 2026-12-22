@@ -34,13 +34,13 @@ const RESOLVECTL = '/usr/bin/openp2s-test-resolvectl';
 function makeConfigurator(
   runner: RecordingCommandRunner,
   euid = 0,
-  linkExists = true,
+  interfaceIndex: (name: string) => number | undefined = () => 7,
 ): SystemdResolvedConfigurator {
   return new SystemdResolvedConfigurator({
     runner,
     elevator: new Elevator({ euid }),
     resolvectlPath: RESOLVECTL,
-    interfaceExists: () => linkExists,
+    interfaceIndex,
   });
 }
 
@@ -213,17 +213,43 @@ describe('SystemdResolvedConfigurator.revert', () => {
     assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun0`]);
   });
 
-  it('asks for nothing when the link has gone', async () => {
-    const runner = new RecordingCommandRunner();
-    await makeConfigurator(runner, 1000, false).revert('tun0');
-    assert.deepEqual(runner.calls, [], 'sudo could stop here to ask for a password');
+  it('says so when it fails, rather than letting the caller report success', async () => {
+    // teardownConnection() catches this and carries on with the cleanup.
+    const runner = new RecordingCommandRunner(() => ({ code: 1, stdout: '', stderr: 'denied' }));
+    await assert.rejects(
+      () => makeConfigurator(runner).revert('tun0'),
+      (error: unknown) => error instanceof NetworkError && /tun0/.test(error.message),
+    );
   });
 
-  it('never throws, because it runs on the cleanup path', async () => {
-    // If revert threw, a failed connect would abandon the remaining cleanup
-    // and leave credentials on disk.
-    const runner = new RecordingCommandRunner(() => new Error('resolvectl is gone'));
-    await makeConfigurator(runner).revert('tun0');
+  it('runs nothing, and so asks for no password, once the link has gone', async () => {
+    const runner = new RecordingCommandRunner();
+    const dns = makeConfigurator(runner, 1000, () => undefined);
+    assert.equal(await dns.revert('tun0', 7), false);
+    assert.deepEqual(runner.calls, []);
+  });
+
+  it("leaves another VPN's interface alone when it has taken the name", async () => {
+    const runner = new RecordingCommandRunner();
+    const dns = makeConfigurator(runner, 1000, () => 9);
+    assert.equal(await dns.revert('tun0', 7), false);
+    assert.deepEqual(runner.calls, []);
+  });
+
+  it('reverts by name when the session recorded no index', async () => {
+    const runner = new RecordingCommandRunner();
+    assert.equal(await makeConfigurator(runner).revert('tun0'), true);
+    assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun0`]);
+  });
+
+  it('is content when the link goes while it is being reverted', async () => {
+    let index: number | undefined = 7;
+    const runner = new RecordingCommandRunner(() => {
+      index = undefined;
+      return { code: 1, stdout: '', stderr: 'No such device' };
+    });
+    const dns = makeConfigurator(runner, 0, () => index);
+    assert.equal(await dns.revert('tun0', 7), false);
   });
 });
 
@@ -290,9 +316,9 @@ describe('only touches the interface it was given', () => {
     assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun3`]);
   });
 
-  it('ignores a revert for an implausible interface name', async () => {
+  it('refuses a revert for an implausible interface name', async () => {
     const runner = new RecordingCommandRunner();
-    await makeConfigurator(runner).revert('tun0 tun1');
+    await assert.rejects(() => makeConfigurator(runner).revert('tun0 tun1'), NetworkError);
     assert.deepEqual(runner.calls, []);
   });
 });

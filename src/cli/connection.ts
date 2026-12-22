@@ -53,6 +53,7 @@ import {
   privateLinkWarning,
   type DnsConfigurator,
 } from '../network/dns.ts';
+import { interfaceIndex } from '../network/links.ts';
 import type { AzureVpnProfile } from '../profile/types.ts';
 import { ensurePrivateDir, type OpenP2SPaths } from '../platform/paths.ts';
 import type { Elevator } from '../platform/privilege.ts';
@@ -126,6 +127,7 @@ interface EstablishedState {
   interfaceName?: string;
   /** The link DNS was applied to; see TunnelDetails.linkGeneration. */
   dnsLinkGeneration?: number;
+  interfaceIndex?: number | undefined;
   dnsConfigured: boolean;
 }
 
@@ -307,6 +309,7 @@ export class Connection {
       ownerPid: process.pid,
       ownerStartTime: this.management ? processStartTime(process.pid) : undefined,
       interfaceName: details.interfaceName,
+      interfaceIndex: this.established.interfaceIndex,
       assignedAddress: details.assignedAddress,
       ...this.dnsFields(dnsServers),
       pushedRoutes: details.pushedRoutes,
@@ -448,6 +451,7 @@ export class Connection {
     }
 
     const { interfaceName, linkGeneration } = details;
+    this.established.interfaceIndex = interfaceIndex(interfaceName);
     const domains = this.routedDomains;
 
     const warning = privateLinkWarning(servers, domains, this.options.dnsAllDomains ?? false);
@@ -532,6 +536,7 @@ export class Connection {
     try {
       const updated = await this.updateSession({
         interfaceName: details.interfaceName,
+        interfaceIndex: details.interfaceName ? interfaceIndex(details.interfaceName) : undefined,
         assignedAddress: details.assignedAddress,
         pushedRoutes: details.pushedRoutes,
         reconnecting: undefined,
@@ -634,7 +639,7 @@ export class Connection {
 
     try {
       const existing = await this.session.read();
-      const dnsRemains = this.established.dnsConfigured && !result.dnsReverted;
+      const dnsRemains = this.established.dnsConfigured && !result.dnsCleared;
       const record: SessionRecord = {
         version: 1,
         profileName: existing?.profileName ?? profile.name,
@@ -646,6 +651,7 @@ export class Connection {
             : processStartTime(tunnel.pid),
         ownerPid: process.pid,
         interfaceName: this.established.interfaceName,
+        interfaceIndex: this.established.interfaceIndex,
         assignedAddress: existing?.assignedAddress,
         // Only what is still installed. DNS that was reverted, or never applied,
         // must not be described as outstanding, or no retry could ever finish.
@@ -758,6 +764,7 @@ export class Connection {
         openvpnPid: tunnel?.pid,
         openvpnStartTime: tunnel?.pid === undefined ? undefined : processStartTime(tunnel.pid),
         interfaceName: this.established.interfaceName,
+        interfaceIndex: this.established.interfaceIndex,
         dnsConfigured: this.established.dnsConfigured,
         artifacts: [
           this.established.credentialsPath
