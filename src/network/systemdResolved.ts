@@ -16,6 +16,7 @@ import type { CommandRunner } from '../platform/exec.ts';
 import type { Elevator } from '../platform/privilege.ts';
 import {
   ALL_DOMAINS,
+  interfaceExists,
   isValidInterfaceName,
   toRoutingDomains,
   type DnsConfigureOptions,
@@ -26,17 +27,20 @@ export interface SystemdResolvedOptions {
   readonly runner: CommandRunner;
   readonly elevator: Elevator;
   readonly resolvectlPath?: string;
+  readonly interfaceExists?: (name: string) => boolean;
 }
 
 export class SystemdResolvedConfigurator implements DnsConfigurator {
   private readonly runner: CommandRunner;
   private readonly elevator: Elevator;
   private readonly resolvectl: string;
+  private readonly interfaceExists: (name: string) => boolean;
 
   constructor(options: SystemdResolvedOptions) {
     this.runner = options.runner;
     this.elevator = options.elevator;
     this.resolvectl = options.resolvectlPath ?? 'resolvectl';
+    this.interfaceExists = options.interfaceExists ?? interfaceExists;
   }
 
   private async resolvectlRun(args: readonly string[]): Promise<void> {
@@ -103,14 +107,16 @@ export class SystemdResolvedConfigurator implements DnsConfigurator {
    * prints a warning of its own if the interface is still configured.
    */
   async revert(interfaceName: string): Promise<void> {
-    if (!isValidInterfaceName(interfaceName)) {
+    // The link is usually gone already - openvpn tears down tun0 on exit, and
+    // systemd-resolved drops its configuration with it. Asking anyway could
+    // stop the disconnect on a sudo password prompt, for nothing.
+    if (!isValidInterfaceName(interfaceName) || !this.interfaceExists(interfaceName)) {
       return;
     }
     try {
       await this.resolvectlRun(['revert', interfaceName]);
     } catch {
-      // The link is usually gone already - openvpn tears down tun0 on exit,
-      // and systemd-resolved drops its configuration with it.
+      // See above: this must not abandon the rest of the cleanup.
     }
   }
 }

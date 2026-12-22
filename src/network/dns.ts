@@ -7,6 +7,8 @@
  * while public DNS returns the public endpoint, which is then refused.
  */
 
+import { existsSync } from 'node:fs';
+
 /**
  * The route-only domain matching everything.
  *
@@ -116,6 +118,11 @@ export function mergeDnsServers(
  */
 export function isValidInterfaceName(name: string): boolean {
   return /^[A-Za-z0-9_.-]{1,15}$/.test(name) && name !== '.' && name !== '..';
+}
+
+/** Read from sysfs: no subprocess, no root, no dependence on iproute2. */
+export function interfaceExists(name: string): boolean {
+  return isValidInterfaceName(name) && existsSync(`/sys/class/net/${name}`);
 }
 
 /**

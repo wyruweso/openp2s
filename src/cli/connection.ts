@@ -116,7 +116,7 @@ export class Connection {
   private readonly session: SessionStore;
   private tunnel: OpenVpnProcess | undefined;
   private management: ManagementServer | undefined;
-  private cleanedUp = false;
+  private cleaning: Promise<void> | undefined;
   private pendingReconnect: TunnelDetails | undefined;
   private handlingReconnect = false;
   private readonly established: EstablishedState = { dnsConfigured: false };
@@ -314,6 +314,9 @@ export class Connection {
       configPath: paths.configFile,
     };
 
+    // Ctrl+C while DNS was being applied: the teardown has already run, and a
+    // record written now would outlive the connection.
+    if (this.cleaning) throw new TunnelError('the connection was interrupted');
     await this.session.write(record);
 
     tunnel.on('restarting', () => {
@@ -400,7 +403,7 @@ export class Connection {
    * nothing locks the file across processes, but the window is very small.
    */
   private async updateSession(changes: Partial<SessionRecord>): Promise<boolean> {
-    if (this.cleanedUp) return false;
+    if (this.cleaning) return false;
     const current = await this.session.read();
     if (!current || current.disconnectRequestedAt) return false;
     await this.session.write({ ...current, ...changes });
@@ -528,6 +531,7 @@ export class Connection {
 
     try {
       const existing = await this.session.read();
+      const dnsRemains = this.established.dnsConfigured && !result.dnsReverted;
       const record: SessionRecord = {
         version: 1,
         profileName: existing?.profileName ?? profile.name,
@@ -540,10 +544,10 @@ export class Connection {
         ownerPid: process.pid,
         interfaceName: this.established.interfaceName,
         assignedAddress: existing?.assignedAddress,
-        // Only what is still installed. Reverted DNS must not be described as
-        // outstanding, or a retry would try to revert it again.
-        dnsServers: result.dnsReverted ? [] : (existing?.dnsServers ?? profile.dnsServers),
-        dnsDomains: result.dnsReverted ? [] : (existing?.dnsDomains ?? profile.dnsSuffixes),
+        // Only what is still installed. DNS that was reverted, or never applied,
+        // must not be described as outstanding, or no retry could ever finish.
+        dnsServers: dnsRemains ? (existing?.dnsServers ?? profile.dnsServers) : [],
+        dnsDomains: dnsRemains ? (existing?.dnsDomains ?? profile.dnsSuffixes) : [],
         pushedRoutes: existing?.pushedRoutes ?? [],
         includeRoutes: existing?.includeRoutes ?? [],
         account: existing?.account,
@@ -633,11 +637,16 @@ export class Connection {
    * gone. An LIFO unwind of the setup steps would get that backwards, because
    * DNS is configured after OpenVPN starts and would therefore be undone
    * first.
+   *
+   * Every caller waits for the same teardown: Ctrl+C can arrive while a failed
+   * connect is already cleaning up.
    */
-  async cleanup(): Promise<void> {
-    if (this.cleanedUp) return;
-    this.cleanedUp = true;
+  cleanup(): Promise<void> {
+    this.cleaning ??= this.tearDown();
+    return this.cleaning;
+  }
 
+  private async tearDown(): Promise<void> {
     const tunnel = this.tunnel;
     const events = this.options.events;
 

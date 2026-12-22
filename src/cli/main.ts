@@ -40,13 +40,6 @@ function rootOptions(command: Command): RootOptions {
 }
 
 /**
- * Read a numeric option.
- *
- * Commander hands options back as `unknown`, so narrow rather than coercing:
- * String() on an unexpected object would silently produce "[object Object]"
- * and then fail with a confusing message.
- */
-/**
  * Validate --auth. A typo must be an error, not a silent fall back to the
  * default: the two flows differ in what a tenant permits.
  */
@@ -55,14 +48,26 @@ function parseAuthFlow(value: string): InteractiveFlow {
   throw new OpenP2SError(`--auth must be "browser" or "device-code", got ${JSON.stringify(value)}`);
 }
 
-function parsePositiveInt(value: unknown, what: string, fallback: number): number {
+/** Beyond this many seconds setTimeout() overflows and fires at once. */
+const MAX_TIMER_SECONDS = 2_147_483;
+
+/**
+ * Read a numeric option.
+ *
+ * Commander hands options back as `unknown`, so narrow rather than coercing:
+ * String() on an unexpected object would silently produce "[object Object]"
+ * and then fail with a confusing message.
+ */
+function parseWholeNumber(value: unknown, what: string, fallback: number, minimum = 1): number {
   if (value === undefined) return fallback;
   if (typeof value !== 'string' && typeof value !== 'number') {
     throw new OpenP2SError(`${what} must be a number`);
   }
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw new OpenP2SError(`${what} must be a positive whole number, got: ${String(value)}`);
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > MAX_TIMER_SECONDS) {
+    throw new OpenP2SError(
+      `${what} must be a whole number from ${minimum} to ${MAX_TIMER_SECONDS}, got: ${String(value)}`,
+    );
   }
   return parsed;
 }
@@ -134,7 +139,7 @@ export function buildProgram(): Command {
         ...(Array.isArray(options['dnsDomain'])
           ? { dnsDomains: options['dnsDomain'] as string[] }
           : {}),
-        timeout: parsePositiveInt(options['timeout'], '--timeout', 90),
+        timeout: parseWholeNumber(options['timeout'], '--timeout', 90),
       });
       process.exitCode = code;
     });
@@ -146,7 +151,7 @@ export function buildProgram(): Command {
     .action(async (options: Record<string, unknown>, command: Command) => {
       process.exitCode = await disconnectCommand({
         ...rootOptions(command),
-        graceSeconds: parsePositiveInt(options['grace'], '--grace', 5),
+        graceSeconds: parseWholeNumber(options['grace'], '--grace', 5, 0),
       });
     });
 
@@ -216,7 +221,7 @@ export function buildProgram(): Command {
         ...(options['experimentalAzureCompat'] === true ? { azureCompat: true } : {}),
         ...(typeof options['verifyName'] === 'string' ? { verifyName: options['verifyName'] } : {}),
         ...(options['verb'] !== undefined
-          ? { verb: parsePositiveInt(options['verb'], '--verb', 3) }
+          ? { verb: parseWholeNumber(options['verb'], '--verb', 3) }
           : {}),
       });
     });
@@ -279,7 +284,7 @@ export function buildProgram(): Command {
         ...(typeof options['label'] === 'string' ? { label: options['label'] } : {}),
         ...(typeof options['verifyName'] === 'string' ? { verifyName: options['verifyName'] } : {}),
         ...(options['json'] === true ? { json: true } : {}),
-        timeout: parsePositiveInt(options['timeout'], '--timeout', 45),
+        timeout: parseWholeNumber(options['timeout'], '--timeout', 45),
       });
     });
 
@@ -350,6 +355,9 @@ export function buildProgram(): Command {
 
 export async function main(argv: readonly string[] = process.argv): Promise<number> {
   const ui = new Ui();
+
+  // A closed terminal or pipe must not end the process halfway through a teardown.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => undefined);
 
   try {
     await buildProgram().parseAsync([...argv]);

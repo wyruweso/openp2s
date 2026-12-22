@@ -24,7 +24,7 @@
  * `if openp2s status >/dev/null; then ...` mean what it looks like.
  */
 
-import { existsSync } from 'node:fs';
+import { interfaceExists } from '../../network/dns.ts';
 import { isProcessAlive } from '../../platform/session.ts';
 import type { SessionRecord } from '../../platform/session.ts';
 import { createContext, type GlobalOptions } from '../context.ts';
@@ -88,23 +88,12 @@ function humaniseDuration(seconds: number | null): string {
   return `${seconds}s`;
 }
 
-/**
- * Does this interface still exist?
- *
- * Read from sysfs rather than by running `ip`: no subprocess, no root, and no
- * dependence on iproute2 being installed.
- */
-function interfaceExists(name: string | undefined): boolean {
-  if (!name || !/^[A-Za-z0-9_.-]{1,15}$/.test(name)) return false;
-  return existsSync(`/sys/class/net/${name}`);
-}
-
 function deriveState(record: SessionRecord): ConnectionState {
   if (!isProcessAlive(record.openvpnPid, record.openvpnStartTime)) return 'stale';
   if (record.disconnectRequestedAt) return 'disconnecting';
   // A tunnel with no interface is a tunnel that is not carrying traffic, even
   // though the process is healthy and will probably recover.
-  if (!interfaceExists(record.interfaceName)) return 'reconnecting';
+  if (!record.interfaceName || !interfaceExists(record.interfaceName)) return 'reconnecting';
   return 'connected';
 }
 

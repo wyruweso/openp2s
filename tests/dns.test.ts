@@ -30,11 +30,16 @@ import { NetworkError } from '../src/errors.ts';
  */
 const RESOLVECTL = '/usr/bin/openp2s-test-resolvectl';
 
-function makeConfigurator(runner: RecordingCommandRunner, euid = 0): SystemdResolvedConfigurator {
+function makeConfigurator(
+  runner: RecordingCommandRunner,
+  euid = 0,
+  linkExists = true,
+): SystemdResolvedConfigurator {
   return new SystemdResolvedConfigurator({
     runner,
     elevator: new Elevator({ euid }),
     resolvectlPath: RESOLVECTL,
+    interfaceExists: () => linkExists,
   });
 }
 
@@ -179,6 +184,12 @@ describe('SystemdResolvedConfigurator.revert', () => {
     const runner = new RecordingCommandRunner();
     await makeConfigurator(runner).revert('tun0');
     assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun0`]);
+  });
+
+  it('asks for nothing when the link has gone', async () => {
+    const runner = new RecordingCommandRunner();
+    await makeConfigurator(runner, 1000, false).revert('tun0');
+    assert.deepEqual(runner.calls, [], 'sudo could stop here to ask for a password');
   });
 
   it('never throws, because it runs on the cleanup path', async () => {
