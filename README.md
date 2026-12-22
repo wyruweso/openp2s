@@ -135,7 +135,7 @@ reach. If no browser can be opened, OpenP2S says so and stops rather than
 waiting for a reply that cannot arrive.
 
 To sign in with another browser or browser profile, set `$BROWSER` to a command.
-OpenP2S adds the sign-in URL to the end:
+OpenP2S puts the sign-in URL in place of `%s`, or at the end:
 
 ```bash
 BROWSER='microsoft-edge --profile-directory="Profile 1"' openp2s connect azurevpnconfig.xml

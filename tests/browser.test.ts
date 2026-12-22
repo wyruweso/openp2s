@@ -236,7 +236,7 @@ describe('openInBrowser', () => {
     const spawner = fakeSpawner({ 'microsoft-edge': 'opens' });
     await openInBrowser(URL_TO_OPEN, {
       ...SETTLE,
-      browser: `microsoft-edge --profile-directory="Profile 1" --class 'My VPN'`,
+      browser: `microsoft-edge --profile-directory="Profile 1" --class 'My VPN' My\\ Flag`,
       spawner: (command, args) => {
         calls.push([command, ...args]);
         return spawner(command, args);
@@ -244,23 +244,53 @@ describe('openInBrowser', () => {
     });
 
     assert.deepEqual(calls, [
-      ['microsoft-edge', '--profile-directory=Profile 1', '--class', 'My VPN', URL_TO_OPEN],
+      [
+        'microsoft-edge',
+        '--profile-directory=Profile 1',
+        '--class',
+        'My VPN',
+        'My Flag',
+        URL_TO_OPEN,
+      ],
     ]);
   });
 
-  it('falls back when the requested browser cannot open the URL', async () => {
+  it('puts the URL in place of %s', async () => {
+    const attempts: string[] = [];
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: 'firefox --new-window %s --kiosk',
+      spawner: fakeSpawner({ firefox: 'opens' }, attempts),
+    });
+    assert.deepEqual(attempts, [`firefox --new-window ${URL_TO_OPEN} --kiosk`]);
+  });
+
+  it('warns and falls back when the requested browser cannot open the URL', async () => {
     for (const behaviour of ['missing', { exitCode: 1 }] as const) {
       const attempts: string[] = [];
+      const warnings: string[] = [];
       await openInBrowser(URL_TO_OPEN, {
         ...SETTLE,
         browser: 'my-browser',
+        onWarning: (message) => warnings.push(message),
         spawner: fakeSpawner({ 'my-browser': behaviour, 'xdg-open': 'opens' }, attempts),
       });
       assert.deepEqual(
         attempts.map((attempt) => attempt.split(' ')[0]),
         ['my-browser', 'xdg-open'],
       );
+      assert.equal(warnings.length, 1);
     }
+  });
+
+  it('does not guess at an unclosed quote', async () => {
+    const attempts: string[] = [];
+    await openInBrowser(URL_TO_OPEN, {
+      ...SETTLE,
+      browser: 'microsoft-edge --profile-directory="Profile 1',
+      spawner: fakeSpawner({ 'microsoft-edge': 'opens', 'xdg-open': 'opens' }, attempts),
+    });
+    assert.deepEqual(attempts, [`xdg-open ${URL_TO_OPEN}`]);
   });
 
   it('ignores an empty browser setting', async () => {
