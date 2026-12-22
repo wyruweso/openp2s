@@ -20,10 +20,12 @@ import {
   caCheck,
   liveChecks,
   parseResolvectlField,
+  privilegeCheck,
   type Check,
 } from '../src/cli/commands/doctor.ts';
 import type { CommandContext } from '../src/cli/context.ts';
 import { Ui } from '../src/cli/ui.ts';
+import { answersPrivately } from '../src/network/privateRanges.ts';
 import { RecordingCommandRunner, type CommandResult } from '../src/platform/exec.ts';
 import { processStartTime } from '../src/platform/lock.ts';
 import { resolvePaths } from '../src/platform/paths.ts';
@@ -106,6 +108,22 @@ const ROUTES_EVERYTHING = `Link 5 (tun0)
        DNS Servers: 10.0.0.53
         DNS Domain: ~.
      Default Route: no`;
+
+describe('the privilege check', () => {
+  const user = { euid: 1000, uid: 1000, gid: 1000 };
+
+  it('passes for root, and when sudo and setpriv are both there', () => {
+    assert.equal(privilegeCheck(new Elevator({ euid: 0, path: '' })).status, 'ok');
+    const present = new Elevator({ ...user, sudoPath: '/bin/sh' });
+    assert.equal(privilegeCheck(present).status, 'ok');
+  });
+
+  it('names the one that is missing', () => {
+    const missing = privilegeCheck(new Elevator({ ...user, path: '/nonexistent' }));
+    assert.equal(missing.status, 'fail');
+    assert.match(missing.detail ?? '', /sudo was not found/);
+  });
+});
 
 describe('parseResolvectlField', () => {
   it('reads a single value', () => {
@@ -485,6 +503,22 @@ describe('doctor: the Private Link probe', () => {
       /resolves through the VPN/,
     );
     assert.equal(result.status, 'warn');
+  });
+
+  it('judges whole addresses, and every one in the answer', () => {
+    const answer = (...addresses: string[]): string =>
+      `host.example: ${addresses.map((a) => `${a} -- link: tun0`).join('\n              ')}\n\n` +
+      '-- Information acquired via protocol DNS in 10.2ms.\n';
+
+    for (const address of ['52.10.3.4', '20.172.16.9', '40.192.168.7', '2603:1030::10']) {
+      assert.equal(answersPrivately(answer(address)), false, `${address} is public`);
+    }
+    for (const address of ['100.64.0.4', 'fd00:10::4']) {
+      assert.equal(answersPrivately(answer(address)), true, `${address} is private`);
+    }
+    assert.equal(answersPrivately(answer('10.0.0.4', '10.0.0.5')), true);
+    assert.equal(answersPrivately(answer('10.0.0.4', '52.10.3.4')), false);
+    assert.equal(answersPrivately(''), false);
   });
 
   it('queries through the VPN interface, not the system resolver', async () => {
