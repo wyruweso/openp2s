@@ -10,7 +10,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { OpenP2SError } from '../errors.ts';
 import type { CommandRunner } from '../platform/exec.ts';
 
@@ -107,7 +107,8 @@ export function openVpnCandidates(options: LocateOptions): string[] {
   const execDir = dirname(options.execPath ?? process.execPath);
 
   return [
-    options.override,
+    // Absolute, because Elevator refuses to run a relative path.
+    options.override && resolve(options.override),
     // A source checkout, if we are running from one.
     buildRoot ? join(buildRoot, 'sbin', 'openvpn') : undefined,
     // Beside the executable: what makes the portable tarball work in place.
