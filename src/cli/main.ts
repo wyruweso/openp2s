@@ -22,7 +22,7 @@ import { reconnectCommand } from './commands/reconnect.ts';
 import { statusCommand } from './commands/status.ts';
 import { Ui } from './ui.ts';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 
 /** Options every command accepts. */
 interface RootOptions {
