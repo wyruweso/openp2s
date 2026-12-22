@@ -1,5 +1,5 @@
 /**
- * The single-connection lock: an abstract-namespace Unix socket.
+ * The lock on a connection's name: an abstract-namespace Unix socket.
  *
  * The kernel grants the name atomically and reclaims it when the holder dies,
  * SIGKILL included. A pid file cannot do that - "read the holder, decide it is
@@ -72,14 +72,15 @@ export interface LockAcquisition {
 }
 
 /**
- * Machine-wide, not per-user: a connection contends for the tun device, the
- * routing table and systemd-resolved, all of which are system-wide.
+ * Machine-wide, not per-user: a connection contends for the routing table and
+ * systemd-resolved, which are system-wide. A second one at the same time has to
+ * be asked for, by giving it a name.
  *
  * The abstract namespace is not protected by the runtime directory, so another
  * local user can squat the name. That denies service; it cannot take the lock
  * or allow two connections.
  *
- * `scope` lets tests take independent locks.
+ * `scope` is that name. Tests use it to take independent locks.
  */
 function lockName(scope: string | undefined): string {
   return scope ? `\0openp2s-connect-${scope}` : '\0openp2s-connect';
@@ -93,7 +94,7 @@ export class ConnectionLock {
 
   /**
    * @param path  descriptive holder file, in the private runtime directory
-   * @param scope test-only namespace suffix; production takes the global name
+   * @param scope the connection's name, if it has one
    */
   constructor(path: string, scope?: string) {
     this.path = path;

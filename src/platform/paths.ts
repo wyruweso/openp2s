@@ -24,7 +24,7 @@
  * root's own directories.
  */
 
-import { constants, lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { OpenP2SError } from '../errors.ts';
@@ -112,7 +112,7 @@ export interface OpenP2SPaths {
   readonly stateDir: string;
   readonly cacheDir: string;
   readonly sessionFile: string;
-  /** Exclusive lock: one OpenP2S connection per machine. */
+  /** Describes the holder of the connection lock. */
   readonly lockFile: string;
   readonly credentialsFile: string;
   readonly managementSocket: string;
@@ -148,6 +148,39 @@ export function resolvePaths(
     configFile: join(runtimeDir, 'openvpn.conf'),
     logFile: join(runtimeDir, 'openvpn.log'),
   };
+}
+
+const CONNECTION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+
+/** A connection started with --name keeps its files apart; only the token cache is shared. */
+export function namedPaths(base: OpenP2SPaths, name: string): OpenP2SPaths {
+  if (!CONNECTION_NAME.test(name)) {
+    throw new OpenP2SError(`invalid connection name: ${JSON.stringify(name)}`, {
+      hint: 'Use up to 32 letters, digits, "-" and "_", starting with a letter or digit.',
+    });
+  }
+  const dir = join(base.runtimeDir, 'named', name);
+  return {
+    ...base,
+    runtimeDir: dir,
+    sessionFile: join(dir, 'session.json'),
+    lockFile: join(dir, 'connect.lock'),
+    credentialsFile: join(dir, 'credentials'),
+    managementSocket: join(dir, 'mgmt.sock'),
+    configFile: join(dir, 'openvpn.conf'),
+    logFile: join(dir, 'openvpn.log'),
+  };
+}
+
+/** Every name used since boot, connected or not. */
+export function connectionNames(base: OpenP2SPaths): string[] {
+  try {
+    return readdirSync(join(base.runtimeDir, 'named'))
+      .filter((name) => CONNECTION_NAME.test(name))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 /**

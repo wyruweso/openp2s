@@ -235,6 +235,20 @@ Including `0.0.0.0/0` sends all IPv4 traffic to the VPN, and a gateway can push
 the same. An Azure gateway does not provide internet access itself, so public
 sites then stop working unless your organisation routes them onwards.
 
+## Several VPNs at once
+
+Give each further connection a name:
+
+```bash
+openp2s connect work.xml
+openp2s connect client.xml --name client
+openp2s status --all
+openp2s disconnect --name client
+```
+
+Each has its own interface, routes and split DNS. If two of them claim the same
+network, the one that connected last gets its traffic, and OpenP2S says so.
+
 ## Troubleshooting
 
 Start here:

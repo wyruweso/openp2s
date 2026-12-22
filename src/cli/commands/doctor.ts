@@ -29,7 +29,13 @@ import type { CommandRunner } from '../../platform/exec.ts';
 import type { Elevator } from '../../platform/privilege.ts';
 import { isProcessAlive } from '../../platform/session.ts';
 import type { AzureVpnProfile } from '../../profile/types.ts';
-import { createContext, loadProfile, type CommandContext, type GlobalOptions } from '../context.ts';
+import {
+  commandFor,
+  createContext,
+  loadProfile,
+  type CommandContext,
+  type GlobalOptions,
+} from '../context.ts';
 
 export interface DoctorOptions extends GlobalOptions {
   readonly ca?: string;
@@ -356,7 +362,7 @@ export async function liveChecks(
       status: 'warn',
       label: 'a session record remains but its OpenVPN is gone',
       detail: record.gateway,
-      fix: 'openp2s disconnect   (removes the record and any leftover artifacts)',
+      fix: `${commandFor('disconnect', context.connectionName)}   (removes the record and any leftover artifacts)`,
     });
     return checks;
   }
@@ -365,7 +371,9 @@ export async function liveChecks(
     checks.push({
       status: 'fail',
       label: 'the tunnel dropped and OpenVPN is reconnecting',
-      fix: 'Check your internet connection, or run: openp2s reconnect',
+      fix:
+        'Check your internet connection, or run: ' +
+        commandFor('reconnect', context.connectionName),
     });
     return checks;
   }

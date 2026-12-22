@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -205,6 +205,7 @@ describe('the --json contract', () => {
       'gateway',
       'includeRoutes',
       'interface',
+      'name',
       'openvpn',
       'profile',
       'profilePath',
@@ -227,6 +228,38 @@ describe('the --json contract', () => {
     writeSession({});
     const { stdout } = status(['--json', '--verbose']);
     assert.doesNotThrow(() => JSON.parse(stdout));
+  });
+});
+
+describe('named connections', () => {
+  const name = (value: string): void => {
+    const dir = join(runtimeDir, 'openp2s/named', value);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    renameSync(join(runtimeDir, 'openp2s/session.json'), join(dir, 'session.json'));
+  };
+
+  it('keeps each apart, and lists them all with --all', () => {
+    writeSession({ profileName: 'Client' });
+    name('client');
+    assert.equal(status().code, 1, 'the unnamed connection is not up');
+    assert.match(status().stderr, /Other connections: client/);
+    assert.match(status(['--name', 'client']).stdout, /Client/);
+
+    writeSession({ profileName: 'Work' });
+    const all = JSON.parse(status(['--all', '--json']).stdout) as Record<string, unknown>[];
+    assert.deepEqual(
+      all.map((entry) => [entry['name'], entry['profile']]),
+      [
+        [null, 'Work'],
+        ['client', 'Client'],
+      ],
+    );
+  });
+
+  it('refuses a name that could leave the runtime directory', () => {
+    for (const bad of ['../x', 'a/b', '', '-x']) {
+      assert.match(status([`--name=${bad}`]).stderr, /invalid connection name/, bad);
+    }
   });
 });
 

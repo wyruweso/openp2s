@@ -27,10 +27,15 @@
 import { interfaceExists } from '../../network/dns.ts';
 import { ConnectionLock, isProcessAlive, type LockHolder } from '../../platform/lock.ts';
 import type { SessionRecord } from '../../platform/session.ts';
-import { createContext, type GlobalOptions } from '../context.ts';
+import { OpenP2SError } from '../../errors.ts';
+import { knownConnections, type KnownConnection } from '../connections.ts';
+import { commandFor, createContext, type GlobalOptions } from '../context.ts';
+import type { Ui } from '../ui.ts';
 
 export interface StatusOptions extends GlobalOptions {
   readonly json?: boolean;
+  /** Every connection, as an array in JSON. */
+  readonly all?: boolean;
 }
 
 /**
@@ -50,6 +55,8 @@ type ConnectionState =
 interface StatusResult {
   readonly connected: boolean;
   readonly state: ConnectionState;
+  /** The --name it was started with; null for the unnamed connection. */
+  readonly name: string | null;
   readonly profile: string | null;
   /** Absolute. Null for a session written before it was recorded. */
   readonly profilePath: string | null;
@@ -107,6 +114,7 @@ function project(record: SessionRecord, state: ConnectionState): StatusResult {
   return {
     connected: state === 'connected',
     state,
+    name: null,
     profile: record.profileName,
     profilePath: record.profilePath ?? null,
     gateway: record.gateway,
@@ -135,6 +143,7 @@ function project(record: SessionRecord, state: ConnectionState): StatusResult {
 const DISCONNECTED: StatusResult = {
   connected: false,
   state: 'disconnected',
+  name: null,
   profile: null,
   profilePath: null,
   gateway: null,
@@ -160,31 +169,75 @@ function withoutRecord(holder: LockHolder | undefined): StatusResult {
     : DISCONNECTED;
 }
 
+function describe({ name, record, lock }: KnownConnection): StatusResult {
+  const result = record ? project(record, deriveState(record)) : withoutRecord(lock.read());
+  return { ...result, name: name ?? null };
+}
+
+/** Point at the other connections, since the unnamed one is not the whole story. */
+export async function hintOthers(ui: Ui, name: string | undefined): Promise<void> {
+  const others = (await knownConnections())
+    .filter((connection) => connection.name !== name)
+    .map(describe)
+    .filter((result) => result.state !== 'disconnected')
+    .map((result) => result.name ?? 'the unnamed one');
+  if (others.length > 0) {
+    ui.hint(`Other connections: ${others.join(', ')}. See \`openp2s status --all\`.`);
+  }
+}
+
 export async function statusCommand(options: StatusOptions = {}): Promise<number> {
+  if (options.all && options.name !== undefined) {
+    throw new OpenP2SError('--all cannot be combined with --name');
+  }
   const context = createContext(options);
   const { ui } = context;
 
-  const record = await context.session.read();
-  const result = record
-    ? project(record, deriveState(record))
-    : withoutRecord(new ConnectionLock(context.paths.lockFile).read());
+  if (options.all) {
+    const results = (await knownConnections())
+      .map(describe)
+      .filter((result) => result.state !== 'disconnected');
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
+    } else if (results.length === 0) {
+      ui.line('Not connected.');
+    }
+    if (!options.json) {
+      results.forEach((result, index) => {
+        if (index > 0) ui.line();
+        print(ui, result);
+      });
+    }
+    return results.some((result) => result.connected) ? 0 : 1;
+  }
 
+  const result = describe({
+    name: options.name,
+    record: await context.session.read(),
+    lock: new ConnectionLock(context.paths.lockFile),
+  });
   if (options.json) {
     // stdout carries exactly one JSON document; everything else is stderr.
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    return result.connected ? 0 : 1;
+  } else {
+    print(ui, result);
+    await hintOthers(ui, options.name);
   }
+  return result.connected ? 0 : 1;
+}
 
+function print(ui: Ui, result: StatusResult): void {
+  const name = result.name ?? undefined;
   switch (result.state) {
     case 'disconnected':
       ui.line('Not connected.');
-      return 1;
+      return;
 
     case 'connecting':
       ui.heading('Connecting');
       ui.line();
       ui.line('Signing in, or waiting for the gateway. Not connected yet.');
-      return 1;
+      return;
 
     case 'stale':
       // The owning process is gone but left a record behind. Do not clear it
@@ -193,16 +246,18 @@ export async function statusCommand(options: StatusOptions = {}): Promise<number
       ui.line('Not connected.');
       ui.warn(
         `a stale session record for ${result.gateway ?? 'unknown'} remains; ` +
-          'run `openp2s disconnect` to clean it up',
+          `run \`${commandFor('disconnect', name)}\` to clean it up`,
       );
-      return 1;
+      return;
 
     case 'disconnecting':
       ui.heading('Disconnecting');
       ui.line();
       ui.line('A disconnect was requested; OpenVPN has not exited yet.');
-      ui.hint('Run `openp2s status` again in a moment, or `openp2s disconnect` to retry.');
-      return 1;
+      ui.hint(
+        `Run \`${commandFor('status', name)}\` again in a moment, or \`${commandFor('disconnect', name)}\` to retry.`,
+      );
+      return;
 
     case 'reconnecting':
       ui.heading('Reconnecting');
@@ -217,6 +272,7 @@ export async function statusCommand(options: StatusOptions = {}): Promise<number
 
   ui.line();
   ui.fields([
+    ['Name', name],
     ['Profile', result.profile ?? 'unknown'],
     ['Gateway', result.gateway ?? 'unknown'],
     ['Interface', result.interface ?? 'unknown'],
@@ -256,6 +312,4 @@ export async function statusCommand(options: StatusOptions = {}): Promise<number
       ui.debug('this session predates OpenVPN provenance recording');
     }
   }
-
-  return result.connected ? 0 : 1;
 }

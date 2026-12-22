@@ -25,7 +25,12 @@ import { SystemdResolvedConfigurator } from '../network/systemdResolved.ts';
 import { AzureProfileParser } from '../profile/parser.ts';
 import type { AzureVpnProfile, EntraAuthConfig } from '../profile/types.ts';
 import { SystemCommandRunner, type CommandRunner } from '../platform/exec.ts';
-import { ensurePrivateDir, resolvePaths, type OpenP2SPaths } from '../platform/paths.ts';
+import {
+  ensurePrivateDir,
+  namedPaths,
+  resolvePaths,
+  type OpenP2SPaths,
+} from '../platform/paths.ts';
 import { Elevator } from '../platform/privilege.ts';
 import { SessionStore } from '../platform/session.ts';
 import { Ui } from './ui.ts';
@@ -51,6 +56,13 @@ export function repoRoot(): string | undefined {
 export interface GlobalOptions {
   readonly verbose?: boolean;
   readonly quiet?: boolean;
+  /** Which connection, when it is not the unnamed one. */
+  readonly name?: string;
+}
+
+/** A command for this connection, to show in a message. */
+export function commandFor(command: string, name: string | undefined): string {
+  return `openp2s ${command}${name === undefined ? '' : ` --name ${name}`}`;
 }
 
 export interface CommandContext {
@@ -60,6 +72,8 @@ export interface CommandContext {
   readonly elevator: Elevator;
   readonly session: SessionStore;
   readonly repoRoot: string | undefined;
+  /** The --name given, if any. */
+  readonly connectionName?: string | undefined;
 }
 
 export function createContext(options: GlobalOptions = {}): CommandContext {
@@ -67,7 +81,8 @@ export function createContext(options: GlobalOptions = {}): CommandContext {
     ...(options.quiet !== undefined ? { quiet: options.quiet } : {}),
     ...(options.verbose !== undefined ? { verbose: options.verbose } : {}),
   });
-  const paths = resolvePaths();
+  const base = resolvePaths();
+  const paths = options.name === undefined ? base : namedPaths(base, options.name);
 
   return {
     ui,
@@ -76,6 +91,7 @@ export function createContext(options: GlobalOptions = {}): CommandContext {
     elevator: new Elevator(),
     session: new SessionStore(paths.sessionFile),
     repoRoot: repoRoot(),
+    connectionName: options.name,
   };
 }
 
