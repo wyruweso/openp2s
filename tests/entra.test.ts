@@ -434,6 +434,8 @@ describe('explainAuthFailure', () => {
     ['AADSTS50059: No tenant-identifying information found', /tenant.*could not be found/i],
     ['AADSTS700016: Application not found in directory', /application id was rejected/i],
     ['AADSTS65001: The user or administrator has not consented', /grant consent/i],
+    ['AADSTS90094: Admin approval is required', /grant consent.*--client-id/is],
+    ['AADSTS650057: Invalid resource. The client has requested access', /--client-id/],
     ['AADSTS50076: Due to a configuration change', /Multi-factor authentication/i],
     ['AADSTS50079: Strong authentication enrollment required', /Multi-factor authentication/i],
     ['AADSTS53003: Access has been blocked by Conditional Access', /Conditional Access/i],
