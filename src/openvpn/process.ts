@@ -245,6 +245,8 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   private buffer = '';
   private connected = false;
   private dropped = false;
+  /** The last PUSH_REPLY said more parts follow, so the next one adds to it. */
+  private pushContinues = false;
   private exited = false;
   private exitInfo: { code: number | null; signal: string | null } | undefined;
   private readonly recentLines: string[] = [];
@@ -491,12 +493,19 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     // stage is a high-water mark.
     const push = PATTERNS.pushReply.exec(line);
     if (push?.[1]) {
-      this.reachStage('push');
-      this.details.pushedRoutes = push[1]
-        .split(',')
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.startsWith('route '));
-      this.details.pushedDnsServers = parsePushedDnsServers(push[1]);
+      const entries = push[1].split(',').map((entry) => entry.trim());
+      const routes = entries.filter((entry) => entry.startsWith('route '));
+      const servers = parsePushedDnsServers(push[1]);
+
+      // A long reply arrives in parts; all but the last end in "push-continuation 2".
+      const { pushedRoutes, pushedDnsServers } = this.details;
+      this.details.pushedRoutes = this.pushContinues ? [...pushedRoutes, ...routes] : routes;
+      this.details.pushedDnsServers = this.pushContinues
+        ? [...new Set([...pushedDnsServers, ...servers])]
+        : servers;
+      this.pushContinues = entries.at(-1) === 'push-continuation 2';
+
+      this.reachStage(this.pushContinues ? 'auth' : 'push');
       return;
     }
 
@@ -541,10 +550,13 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
       return;
     }
 
-    // Once per outage, not once per retry.
-    if (this.connected && !this.dropped && PATTERNS.restarting.test(line)) {
-      this.dropped = true;
-      this.emit('restarting');
+    if (PATTERNS.restarting.test(line)) {
+      this.pushContinues = false;
+      // Once per outage, not once per retry.
+      if (this.connected && !this.dropped) {
+        this.dropped = true;
+        this.emit('restarting');
+      }
     }
 
     const device = PATTERNS.device.exec(line);

@@ -19,6 +19,7 @@ import type { AuthOutcome, SessionCredential, TokenSource } from '../src/auth/en
 import { AuthError, AuthUnreachableError, NetworkError, TunnelError } from '../src/errors.ts';
 import type { DnsConfigurator } from '../src/network/dns.ts';
 import type { OpenVpnBinary } from '../src/openvpn/binary.ts';
+import { OpenVpnProcess } from '../src/openvpn/process.ts';
 import { AzureProfileParser } from '../src/profile/parser.ts';
 import { routeFromPrefix, type AzureVpnProfile } from '../src/profile/types.ts';
 import type { OpenP2SPaths, UserIdentity } from '../src/platform/paths.ts';
@@ -1354,6 +1355,56 @@ describe('a tunnel that drops and comes back', () => {
     await connection.connect();
     assert.equal(warnings.filter((warning) => /tunnel dropped/.test(warning)).length, 0);
     await connection.disconnect();
+  });
+});
+
+describe('a PUSH_REPLY sent in parts', () => {
+  const push = (options: string): string =>
+    `PUSH: Received control message: 'PUSH_REPLY,${options}'`;
+  const FIRST = push('dhcp-option DNS 10.0.0.4,route 10.1.0.0 255.255.0.0,push-continuation 2');
+  const LAST = push('route 10.2.0.0 255.255.0.0,ifconfig 172.16.0.2 255.0.0.0,push-continuation 1');
+
+  function started(): { spawner: FakeSpawner; tunnel: OpenVpnProcess } {
+    const spawner = new FakeSpawner();
+    const tunnel = new OpenVpnProcess({ command: 'openvpn', args: [], spawner });
+    tunnel.start();
+    return { spawner, tunnel };
+  }
+
+  it('keeps what every part carried', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([FIRST, LAST]);
+    assert.deepEqual(tunnel.details.pushedRoutes, [
+      'route 10.1.0.0 255.255.0.0',
+      'route 10.2.0.0 255.255.0.0',
+    ]);
+    assert.deepEqual(tunnel.details.pushedDnsServers, ['10.0.0.4']);
+  });
+
+  it('is not complete until the last part, so a probe does not stop early', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([FIRST]);
+    assert.equal(tunnel.stage, 'auth');
+    spawner.process.emitLog([LAST]);
+    assert.equal(tunnel.stage, 'push');
+  });
+
+  it('replaces the previous reply once it is complete', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([FIRST, LAST, push('route 10.9.0.0 255.255.0.0')]);
+    assert.deepEqual(tunnel.details.pushedRoutes, ['route 10.9.0.0 255.255.0.0']);
+    assert.deepEqual(tunnel.details.pushedDnsServers, []);
+  });
+
+  it('does not carry half a reply over to a new connection', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([
+      FIRST,
+      'SIGUSR1[soft,connection-reset] received, process restarting',
+      LAST,
+    ]);
+    assert.deepEqual(tunnel.details.pushedRoutes, ['route 10.2.0.0 255.255.0.0']);
+    assert.deepEqual(tunnel.details.pushedDnsServers, []);
   });
 });
 
