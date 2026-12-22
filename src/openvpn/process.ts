@@ -89,8 +89,9 @@ export class NodeProcessSpawner implements ProcessSpawner {
     // env_reset policy. See src/platform/privilege.ts.
     const child: ChildProcess = spawn(command, [...args], {
       shell: false,
-      // stdin stays open: sudo may need it to prompt for a password.
-      stdio: ['inherit', 'pipe', 'pipe'],
+      // sudo prompts on /dev/tty. With the terminal as stdin it would take
+      // Ctrl+C for itself, and a disconnect would look like a crash.
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env },
     });
 
