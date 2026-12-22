@@ -116,7 +116,7 @@ describe('commands that would start it', () => {
   });
 
   for (const command of ['connect', 'probe']) {
-    it(`${command} stops before signing in`, () => {
+    it(`${command} stops before signing in`, (t) => {
       const binary = join(workDir, 'openvpn');
       const message = NO_OPENSSL_3.replace(BINARY, binary).trim();
       writeFileSync(binary, `#!/bin/sh\necho '${message}' >&2\nexit 127\n`);
@@ -147,6 +147,9 @@ describe('commands that would start it', () => {
           },
         },
       );
+
+      // The connect lock is shared by the whole machine.
+      if (/already connected/.test(result.stderr)) return t.skip('a VPN is connected');
 
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /cannot start on this system: libssl\.so\.3 is not installed/);
