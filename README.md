@@ -151,6 +151,13 @@ redirecting to a listener on `127.0.0.1`, which a browser elsewhere cannot
 reach. If no browser can be opened, OpenP2S says so and stops rather than
 waiting for a reply that cannot arrive.
 
+To sign in with another browser or browser profile, set `$BROWSER` to a command.
+OpenP2S puts the sign-in URL in place of `%s`, or at the end:
+
+```bash
+BROWSER='microsoft-edge --profile-directory="Profile 1"' openp2s connect azurevpnconfig.xml
+```
+
 On a machine with no browser — a headless server, or SSH without forwarding —
 use the device-code flow instead:
 

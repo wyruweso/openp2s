@@ -128,7 +128,10 @@ export function createAuthenticator(
     // Open first, announce second: openInBrowser() throws when nothing here
     // can open a URL, and "continue in your browser" would be a lie.
     openBrowser: async (url) => {
-      await openInBrowser(url);
+      await openInBrowser(url, {
+        browser: process.env['BROWSER'],
+        onWarning: (message) => context.ui.warn(message),
+      });
       context.ui.browserPrompt();
     },
   });

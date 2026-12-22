@@ -44,16 +44,37 @@ export function validateAuthenticationUrl(value: string): URL {
   return parsed;
 }
 
-/** xdg-open covers any freedesktop desktop; the rest are for those without. */
-const OPENERS: ReadonlyArray<{
+interface Opener {
   readonly command: string;
   readonly args: (url: string) => string[];
-}> = [
+}
+
+/** xdg-open covers any freedesktop desktop; the rest are for those without. */
+const OPENERS: readonly Opener[] = [
   { command: 'xdg-open', args: (url) => [url] },
   { command: 'gio', args: (url) => ['open', url] },
   { command: 'x-www-browser', args: (url) => [url] },
   { command: 'sensible-browser', args: (url) => [url] },
 ];
+
+/** Splits into words and removes quotes, without a shell. Nothing if a quote is unclosed. */
+function splitCommand(command: string): string[] {
+  if (/["']/.test(command.replace(/\\.|"[^"]*"|'[^']*'/g, ''))) return [];
+  const words = command.match(/(?:[^\s"'\\]|\\.|"[^"]*"|'[^']*')+/g) ?? [];
+  return words.map((word) => word.replace(/"([^"]*)"|'([^']*)'|\\(.)/g, '$1$2$3'));
+}
+
+function parseBrowser(browser: string): Opener | undefined {
+  const [command, ...args] = splitCommand(browser);
+  if (!command) return undefined;
+  return {
+    command,
+    args: (url) =>
+      args.some((arg) => arg.includes('%s'))
+        ? args.map((arg) => arg.replaceAll('%s', () => url))
+        : [...args, url],
+  };
+}
 
 /** The slice of a spawned child used here, so tests can supply one. */
 export interface OpenerProcess {
@@ -80,6 +101,9 @@ const spawnOpener: Spawner = (command, args) =>
 export const OPENER_SETTLE_MS = 400;
 
 export interface OpenOptions {
+  /** A command to try first, as in $BROWSER. The URL replaces %s, or goes last. */
+  readonly browser?: string | undefined;
+  readonly onWarning?: (message: string) => void;
   readonly spawner?: Spawner;
   readonly settleMs?: number;
 }
@@ -133,8 +157,17 @@ export async function openInBrowser(url: string, options: OpenOptions = {}): Pro
   const spawner = options.spawner ?? spawnOpener;
   const settleMs = options.settleMs ?? OPENER_SETTLE_MS;
 
+  const open = (opener: Opener): Promise<boolean> =>
+    tryOpener(spawner, opener.command, opener.args(validated.href), settleMs);
+
+  if (options.browser?.trim()) {
+    const preferred = parseBrowser(options.browser);
+    if (preferred && (await open(preferred))) return;
+    options.onWarning?.('$BROWSER could not open the sign-in page; trying the default browser');
+  }
+
   for (const opener of OPENERS) {
-    if (await tryOpener(spawner, opener.command, opener.args(validated.href), settleMs)) return;
+    if (await open(opener)) return;
   }
 
   throw new AuthError('could not open a browser on this machine', {
