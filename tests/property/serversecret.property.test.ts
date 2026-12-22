@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { ProfileError } from '../../src/errors.ts';
 import {
   fromOpenVpnStaticKey,
@@ -50,16 +50,16 @@ const malformed = fc
   );
 
 describe('serversecret: properties', () => {
-  it('round-trips every valid secret through the static key envelope', () => {
-    fc.assert(
+  it('round-trips every valid secret through the static key envelope', async () => {
+    await fc.assert(
       fc.property(serverSecret, (secret) => {
         assert.equal(fromOpenVpnStaticKey(toOpenVpnStaticKey(secret)), secret.toLowerCase());
       }),
     );
   });
 
-  it('lays every valid secret out as 16 lines of 32 characters, in order', () => {
-    fc.assert(
+  it('lays every valid secret out as 16 lines of 32 characters, in order', async () => {
+    await fc.assert(
       fc.property(serverSecret, (secret) => {
         const body = toOpenVpnStaticKey(secret).trimEnd().split('\n').slice(1, -1);
 
@@ -74,8 +74,8 @@ describe('serversecret: properties', () => {
     );
   });
 
-  it('never echoes the rejected value in the message or the hint', () => {
-    fc.assert(
+  it('never echoes the rejected value in the message or the hint', async () => {
+    await fc.assert(
       fc.property(malformed, (candidate) => {
         assert.throws(
           () => validateServerSecret(candidate),
