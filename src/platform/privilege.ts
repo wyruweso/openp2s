@@ -82,6 +82,12 @@ export class Elevator {
     });
   }
 
+  /** Throws, naming the missing one, unless sudo and setpriv can both be run. */
+  requireHelpers(): void {
+    this.resolveExecutable(this.sudoPath);
+    this.resolveExecutable('setpriv');
+  }
+
   get isRoot(): boolean {
     return this.euid === 0;
   }
