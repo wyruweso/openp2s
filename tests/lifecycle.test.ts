@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -23,7 +24,12 @@ import { AzureProfileParser } from '../src/profile/parser.ts';
 import { routeFromPrefix, type AzureVpnProfile } from '../src/profile/types.ts';
 import type { OpenP2SPaths, UserIdentity } from '../src/platform/paths.ts';
 import { Elevator } from '../src/platform/privilege.ts';
-import { SessionStore, type SessionRecord } from '../src/platform/session.ts';
+import {
+  isProcessAlive,
+  processStartTime,
+  SessionStore,
+  type SessionRecord,
+} from '../src/platform/session.ts';
 import { Connection } from '../src/cli/connection.ts';
 import {
   AUTH_FAILED_LOG,
@@ -990,6 +996,36 @@ describe('lifecycle: session record', () => {
     assert.equal(record.openvpnStartTime, undefined, 'an unreadable start time stays absent');
 
     await connection.disconnect();
+  });
+
+  it("records and stops OpenVPN by its own pid, which is not the child's under sudo", async () => {
+    const openvpn = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+    try {
+      const pid = openvpn.pid ?? 0;
+      const spawner = new FakeSpawner({ script: [] });
+      const { connection } = build({ spawner });
+      const connecting = connection.connect();
+      while (!existsSync(paths.managementSocket)) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      const socket = createConnection(paths.managementSocket);
+      socket.on('error', () => undefined);
+      await once(socket, 'connect');
+      socket.write(`SUCCESS: pid=${pid}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      socket.destroy();
+      const startTime = processStartTime(pid);
+      spawner.process.emitLog(SUCCESSFUL_CONNECT_LOG);
+      const record = await connecting;
+      await connection.disconnect();
+
+      assert.equal(record.openvpnPid, pid);
+      assert.equal(record.openvpnStartTime, startTime);
+      assert.equal(isProcessAlive(pid, startTime), false);
+      assert.equal(connection.hasResidue, false);
+    } finally {
+      openvpn.kill('SIGKILL');
+    }
   });
 
   it('records no secrets', async () => {

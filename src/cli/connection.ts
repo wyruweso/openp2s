@@ -56,7 +56,7 @@ import {
 import type { AzureVpnProfile } from '../profile/types.ts';
 import { ensurePrivateDir, type OpenP2SPaths } from '../platform/paths.ts';
 import type { Elevator } from '../platform/privilege.ts';
-import { processStartTime } from '../platform/lock.ts';
+import { processStartTime, type ProcessIdentity } from '../platform/lock.ts';
 import { SessionStore, type SessionRecord } from '../platform/session.ts';
 import { teardownConnection, type TeardownResult } from './teardown.ts';
 
@@ -135,6 +135,8 @@ export class Connection {
   private readonly session: SessionStore;
   private tunnel: OpenVpnProcess | undefined;
   private management: ManagementServer | undefined;
+  /** OpenVPN's own process, as it reported it. The child is sudo's. */
+  private openvpn: ProcessIdentity | undefined;
   private cleaning: Promise<void> | undefined;
   private pendingReconnect: TunnelDetails | undefined;
   private handlingReconnect = false;
@@ -234,6 +236,10 @@ export class Connection {
         socketPath: paths.managementSocket,
         credentials: { username: AZURE_USERNAME, password: outcome.accessToken },
         refreshPassword: () => this.currentToken(outcome),
+        onPid: (pid) => {
+          const startTime = processStartTime(pid);
+          if (startTime !== undefined) this.openvpn = { pid, startTime };
+        },
         onRefreshFailed: (error) => {
           if (this.cleaning) return;
           events?.onWarning?.(
@@ -288,7 +294,8 @@ export class Connection {
       // tunnel has just cut itself off, so start again with a way around it.
       events?.onLogLine?.('a pushed route covers the gateway itself; connecting again around it');
       await tunnel.stop(this.options.stopGracePeriodMs);
-      if (!tunnel.hasExited) throw new TunnelError('could not restart openvpn');
+      if (!tunnel.isGone) throw new TunnelError('could not restart openvpn');
+      this.openvpn = undefined;
       tunnel = await this.startOpenVpn(credentials, true);
       details = await tunnel.waitForConnection();
     }
@@ -302,8 +309,7 @@ export class Connection {
       version: 1,
       profileName: profile.name,
       gateway: profile.gateway,
-      openvpnPid: tunnel.pid,
-      openvpnStartTime: tunnel.pid === undefined ? undefined : processStartTime(tunnel.pid),
+      ...this.processFields(),
       ownerPid: process.pid,
       ownerStartTime: this.management ? processStartTime(process.pid) : undefined,
       interfaceName: details.interfaceName,
@@ -379,6 +385,9 @@ export class Connection {
     const tunnel = new OpenVpnProcess({
       command: plan.command,
       args: plan.args,
+      elevated: plan.elevated,
+      identity: () => this.openvpn,
+      requestStop: () => this.management?.requestStop() ?? false,
       connectTimeoutMs: this.options.connectTimeoutMs ?? 90_000,
       ...(this.options.spawner ? { spawner: this.options.spawner } : {}),
       ...(events?.onLogLine ? { onLogLine: events.onLogLine } : {}),
@@ -461,6 +470,18 @@ export class Connection {
     this.established.dnsLinkGeneration = linkGeneration;
     events?.onDnsConfigured?.(servers, profile.dnsSuffixes);
     return servers;
+  }
+
+  /** The process to record, signal and watch: OpenVPN if known, or else the child. */
+  private processFields(): Pick<SessionRecord, 'openvpnPid' | 'openvpnStartTime'> {
+    if (this.openvpn) {
+      return { openvpnPid: this.openvpn.pid, openvpnStartTime: this.openvpn.startTime };
+    }
+    const pid = this.tunnel?.pid;
+    return {
+      openvpnPid: pid,
+      openvpnStartTime: pid === undefined ? undefined : processStartTime(pid),
+    };
   }
 
   /** What the session record says about DNS, given the servers applied. */
@@ -629,7 +650,6 @@ export class Connection {
    * `disconnect` has the pid, the interface and the paths it needs.
    */
   private async writeRecoveryRecord(result: TeardownResult): Promise<void> {
-    const tunnel = this.tunnel;
     const profile = this.options.profile;
 
     try {
@@ -639,11 +659,7 @@ export class Connection {
         version: 1,
         profileName: existing?.profileName ?? profile.name,
         gateway: existing?.gateway ?? profile.gateway,
-        openvpnPid: result.tunnelStopped ? undefined : tunnel?.pid,
-        openvpnStartTime:
-          result.tunnelStopped || tunnel?.pid === undefined
-            ? undefined
-            : processStartTime(tunnel.pid),
+        ...(result.tunnelStopped ? { openvpnPid: undefined } : this.processFields()),
         ownerPid: process.pid,
         interfaceName: this.established.interfaceName,
         assignedAddress: existing?.assignedAddress,
@@ -755,8 +771,7 @@ export class Connection {
 
     const result = await teardownConnection(
       {
-        openvpnPid: tunnel?.pid,
-        openvpnStartTime: tunnel?.pid === undefined ? undefined : processStartTime(tunnel.pid),
+        ...this.processFields(),
         interfaceName: this.established.interfaceName,
         dnsConfigured: this.established.dnsConfigured,
         artifacts: [
@@ -773,13 +788,12 @@ export class Connection {
         ...(this.options.stopGracePeriodMs !== undefined
           ? { graceMs: this.options.stopGracePeriodMs }
           : {}),
-        // We own the child, so we learn of its exit from the process handle
-        // rather than by polling a pid. That is both accurate and immune to
-        // pid reuse.
+        // The child is ours, but it is sudo and not OpenVPN. OpenVpnProcess
+        // knows how to reach the one behind it, and whether it has gone.
         stopTunnel: async () => {
-          if (!tunnel || tunnel.hasExited) return true;
+          if (!tunnel) return true;
           await tunnel.stop(this.options.stopGracePeriodMs);
-          return tunnel.hasExited;
+          return tunnel.isGone;
         },
         ...(events?.onWarning ? { onWarning: events.onWarning } : {}),
       },
