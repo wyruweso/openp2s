@@ -14,7 +14,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { isIP } from 'node:net';
+import { isIP, isIPv4 } from 'node:net';
 import { redact, TunnelError } from '../errors.ts';
 import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
 
@@ -48,6 +48,8 @@ export interface TunnelDetails {
   interfaceName: string | undefined;
   /** Changes whenever the interface is a new one, even under the same name. */
   linkGeneration: number;
+  /** The gateway's own IPv4 address, outside the tunnel. */
+  gatewayAddress: string | undefined;
   /** Address assigned to us by the gateway. */
   assignedAddress: string | undefined;
   /** Routes the gateway pushed, as they appeared in PUSH_REPLY. */
@@ -133,7 +135,7 @@ export class NodeProcessSpawner implements ProcessSpawner {
  */
 const PATTERNS = {
   /** "TCP connection established with [AF_INET]a.b.c.d:443" */
-  tcp: /TCP connection established with/,
+  tcp: /TCP connection established with (?:\[AF_INET\]([\d.]+):\d+)?/,
   /** "Control Channel: TLSv1.3, cipher TLSv1.3 TLS_AES_256_GCM_SHA384" */
   tlsCipher: /Control Channel: (TLSv[\d.]+), cipher (\S+(?: \S+)?)/,
   /** Earlier TLS evidence, before the control channel line. */
@@ -189,6 +191,15 @@ export function parsePushedDnsServers(pushOptions: string): string[] {
   return servers;
 }
 
+/** Whether a pushed `route <network> [netmask]` would carry traffic for this address. */
+export function pushedRouteCovers(route: string, address: string): boolean {
+  const [, network = '', mask = '255.255.255.255'] = route.split(/\s+/);
+  if (![network, mask, address].every(isIPv4)) return false;
+  const bits = (ip: string): number =>
+    ip.split('.').reduce((value, octet) => (value << 8) | Number(octet), 0);
+  return ((bits(network) ^ bits(address)) & bits(mask)) === 0;
+}
+
 export interface OpenVpnProcessOptions {
   readonly command: string;
   readonly args: readonly string[];
@@ -220,6 +231,7 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   readonly details: TunnelDetails = {
     interfaceName: undefined,
     linkGeneration: 0,
+    gatewayAddress: undefined,
     assignedAddress: undefined,
     pushedRoutes: [],
     pushedDnsServers: [],
@@ -489,7 +501,9 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     }
 
     // ---- stage tracking ------------------------------------------------
-    if (PATTERNS.tcp.test(line)) {
+    const tcp = PATTERNS.tcp.exec(line);
+    if (tcp) {
+      this.details.gatewayAddress = tcp[1];
       this.reachStage('tcp');
     }
     const cipher = PATTERNS.tlsCipher.exec(line);

@@ -14,7 +14,8 @@ import { describe, it } from 'node:test';
 import { azureCompatDirectives } from '../src/openvpn/azureCompat.ts';
 import { openVpnValue, renderCredentials, renderOpenVpnConfig } from '../src/openvpn/config.ts';
 import { AzureProfileParser } from '../src/profile/parser.ts';
-import type { AzureVpnProfile } from '../src/profile/types.ts';
+import { routeFromPrefix, type AzureVpnProfile, type AzureVpnRoute } from '../src/profile/types.ts';
+import { validatePrefix } from '../src/profile/validate.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const GOLDEN = join(FIXTURES, 'expected-openvpn.conf');
@@ -92,6 +93,46 @@ describe('renderOpenVpnConfig: golden output', () => {
 
     const expected = readFileSync(GOLDEN, 'utf8');
     assert.equal(actual, expected);
+  });
+});
+
+describe('renderOpenVpnConfig: profile routes', () => {
+  const route = (cidr: string): AzureVpnRoute => routeFromPrefix(validatePrefix(cidr, 'route'));
+  const routes = (include: string[], exclude: string[] = [], overrides = {}): string[] =>
+    directives(
+      render(
+        { ...loadProfile(), includeRoutes: include.map(route), excludeRoutes: exclude.map(route) },
+        overrides,
+      ),
+    ).filter((line) => /^(route|redirect)/.test(line));
+
+  it('adds private networks as they are', () => {
+    assert.deepEqual(routes(['10.20.0.0/16', '192.168.7.9/32', 'fd00:10::/48']), [
+      'route 10.20.0.0 255.255.0.0',
+      'route 192.168.7.9 255.255.255.255',
+      'route-ipv6 fd00:10::/48',
+    ]);
+  });
+
+  it('keeps the gateway reachable when a route could cover its address', () => {
+    assert.deepEqual(routes(['0.0.0.0/0']), [
+      'redirect-private autolocal',
+      'route 0.0.0.0 128.0.0.0',
+      'route 128.0.0.0 128.0.0.0',
+    ]);
+    for (const wide of ['20.0.0.0/8', '10.0.0.0/7', '172.0.0.0/8']) {
+      assert.equal(routes([wide])[0], 'redirect-private autolocal', wide);
+    }
+  });
+
+  it('sends excluded networks to the normal gateway', () => {
+    assert.deepEqual(routes([], ['10.9.0.0/24', 'fd00::/8', '0.0.0.0/0']), [
+      'route 10.9.0.0 255.255.255.0 net_gateway',
+    ]);
+  });
+
+  it('leaves them out of a probe, which must not touch the host', () => {
+    assert.deepEqual(routes(['0.0.0.0/0'], ['10.9.0.0/24'], { probe: true }), ['route-noexec']);
   });
 });
 
@@ -204,10 +245,10 @@ describe('renderOpenVpnConfig: security invariants', () => {
     assert.match(config, /^reneg-sec 0$/m);
   });
 
-  it('adds no route directives, leaving PUSH_REPLY routes to OpenVPN', () => {
+  it('adds no routes of its own, leaving PUSH_REPLY routes to OpenVPN', () => {
     // Duplicating pushed routes here would fight with what the gateway sends.
-    const routeLines = config.split('\n').filter((line) => /^route\s/.test(line.trim()));
-    assert.deepEqual(routeLines, []);
+    const withoutRoutes = render({ ...loadProfile(), includeRoutes: [], excludeRoutes: [] });
+    assert.ok(!directives(withoutRoutes).some((line) => /^(route|redirect)/.test(line)));
   });
 });
 

@@ -20,7 +20,7 @@ import { AuthError, AuthUnreachableError, NetworkError, TunnelError } from '../s
 import type { DnsConfigurator } from '../src/network/dns.ts';
 import type { OpenVpnBinary } from '../src/openvpn/binary.ts';
 import { AzureProfileParser } from '../src/profile/parser.ts';
-import type { AzureVpnProfile } from '../src/profile/types.ts';
+import { routeFromPrefix, type AzureVpnProfile } from '../src/profile/types.ts';
 import type { OpenP2SPaths, UserIdentity } from '../src/platform/paths.ts';
 import { Elevator } from '../src/platform/privilege.ts';
 import { SessionStore, type SessionRecord } from '../src/platform/session.ts';
@@ -1122,6 +1122,58 @@ describe('a tunnel that drops and comes back', () => {
     assert.equal(await persists({ dnsAllDomains: true, skipDns: true }), true);
     assert.equal(await persists({ extraDnsDomains: ['.Azure.com'] }), false, 'the gateway');
     assert.equal(await persists({ extraDnsDomains: ['microsoftonline.com'] }), false, 'Entra');
+
+    const all = routeFromPrefix({
+      cidr: '0.0.0.0/0',
+      address: '0.0.0.0',
+      prefixLength: 0,
+      family: 4,
+    });
+    assert.equal(await persists({ profile: { ...profile, includeRoutes: [all] } }), false);
+    const lan = routeFromPrefix({
+      cidr: '10.9.0.0/24',
+      address: '10.9.0.0',
+      prefixLength: 24,
+      family: 4,
+    });
+    assert.equal(await persists({ profile: { ...profile, excludeRoutes: [lan] } }), false);
+  });
+
+  it('starts again around a pushed route that covers the gateway', async () => {
+    const forced = SUCCESSFUL_CONNECT_LOG.map((line) =>
+      line.replace('route 10.20.0.0 255.255.0.0', 'route 128.0.0.0 128.0.0.0'),
+    );
+    const configs: string[] = [];
+    const runs: FakeSpawner[] = [];
+    const spawner = {
+      spawn: (command: string, args: readonly string[]) => {
+        configs.push(readFileSync(paths.configFile, 'utf8'));
+        const run = new FakeSpawner({ script: forced });
+        runs.push(run);
+        return run.spawn(command, args);
+      },
+    } as FakeSpawner;
+    const { connection, dns } = build({ spawner });
+    await connection.connect();
+
+    assert.equal(runs.length, 2, 'once is enough');
+    assert.match(configs[0] ?? '', /^persist-tun$/m);
+    assert.match(configs[1] ?? '', /^redirect-private autolocal$/m);
+    assert.doesNotMatch(configs[1] ?? '', /^persist-tun$/m);
+    assert.deepEqual(runs[0]?.process.signals, ['SIGTERM']);
+    assert.equal(dns.configured.length, 1);
+
+    await connection.disconnect();
+    assert.deepEqual(runs[1]?.process.signals, ['SIGTERM']);
+    assertNoSecretsLeftBehind();
+  });
+
+  it('says which excluded networks it cannot keep outside the VPN', async () => {
+    const v6 = routeFromPrefix({ cidr: 'fd00::/8', address: 'fd00::', prefixLength: 8, family: 6 });
+    const { connection, warnings } = build({ profile: { ...profile, excludeRoutes: [v6] } });
+    await connection.connect();
+    await connection.disconnect();
+    assert.ok(warnings.some((warning) => /cannot keep fd00::\/8 outside/.test(warning)));
   });
 
   it('warns once per outage, however many retries it takes', async () => {
