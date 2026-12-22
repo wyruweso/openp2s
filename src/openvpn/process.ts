@@ -17,6 +17,7 @@ import { EventEmitter } from 'node:events';
 import { isIP, isIPv4 } from 'node:net';
 import { redact, TunnelError } from '../errors.ts';
 import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
+import { isDefaultRoute } from './config.ts';
 
 /**
  * How far the connection got.
@@ -206,6 +207,8 @@ export interface OpenVpnProcessOptions {
   readonly spawner?: ProcessSpawner;
   /** How long to wait for "Initialization Sequence Completed". */
   readonly connectTimeoutMs?: number;
+  /** Leave out pushed default routes, which the config has OpenVPN ignore. */
+  readonly noDefaultRoute?: boolean;
   /** Called for each output line, already redacted. */
   readonly onLogLine?: (line: string) => void;
 }
@@ -495,7 +498,8 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
       this.details.pushedRoutes = push[1]
         .split(',')
         .map((entry) => entry.trim())
-        .filter((entry) => entry.startsWith('route '));
+        .filter((entry) => entry.startsWith('route '))
+        .filter((entry) => !(this.options.noDefaultRoute && isDefaultRoute(entry)));
       this.details.pushedDnsServers = parsePushedDnsServers(push[1]);
       return;
     }

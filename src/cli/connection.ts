@@ -83,6 +83,8 @@ export interface ConnectionOptions {
   readonly spawner?: ProcessSpawner;
   readonly connectTimeoutMs?: number;
   readonly verb?: number;
+  /** Ignore a default route the gateway pushes. */
+  readonly noDefaultRoute?: boolean;
   readonly verifyName?: string | undefined;
   /** Skip applying DNS settings, for users who manage resolution themselves. */
   readonly skipDns?: boolean;
@@ -358,6 +360,7 @@ export class Connection {
       ...(this.options.inlineCa ? { inlineCa: this.options.inlineCa } : {}),
       verb: this.options.verb ?? 3,
       verifyName: this.options.verifyName,
+      ...(this.options.noDefaultRoute ? { noDefaultRoute: true } : {}),
       ...(this.options.azureCompat !== undefined ? { azureCompat: this.options.azureCompat } : {}),
       // Probe mode is enforced in the config, not by the privilege level:
       // `dev null` + route-noexec + ifconfig-noexec, so the run cannot alter
@@ -380,6 +383,7 @@ export class Connection {
       command: plan.command,
       args: plan.args,
       connectTimeoutMs: this.options.connectTimeoutMs ?? 90_000,
+      ...(this.options.noDefaultRoute ? { noDefaultRoute: true } : {}),
       ...(this.options.spawner ? { spawner: this.options.spawner } : {}),
       ...(events?.onLogLine ? { onLogLine: events.onLogLine } : {}),
     });

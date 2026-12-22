@@ -163,6 +163,7 @@ interface BuildOptions {
   /** Routing domains passed with --dns-domain. */
   readonly extraDnsDomains?: readonly string[];
   readonly dnsAllDomains?: boolean;
+  readonly noDefaultRoute?: boolean;
   readonly renewalRetry?: { readonly windowMs: number; readonly intervalMs: number };
 }
 
@@ -201,6 +202,7 @@ function build(options: BuildOptions = {}): {
     ...(options.inlineCa ? { inlineCa: options.inlineCa } : {}),
     ...(options.extraDnsDomains ? { extraDnsDomains: options.extraDnsDomains } : {}),
     ...(options.dnsAllDomains ? { dnsAllDomains: true } : {}),
+    ...(options.noDefaultRoute ? { noDefaultRoute: true } : {}),
     ...(options.renewalRetry ? { renewalRetry: options.renewalRetry } : {}),
     events: { onWarning: (message) => warnings.push(message) },
   });
@@ -1166,6 +1168,23 @@ describe('a tunnel that drops and comes back', () => {
     await connection.disconnect();
     assert.deepEqual(runs[1]?.process.signals, ['SIGTERM']);
     assertNoSecretsLeftBehind();
+  });
+
+  it('ignores a pushed default route when asked to, and keeps the others', async () => {
+    const script = SUCCESSFUL_CONNECT_LOG.map((line) =>
+      line.replace(
+        'route 10.20.0.0 255.255.0.0',
+        'route 0.0.0.0 0.0.0.0,route 10.20.0.0 255.255.0.0',
+      ),
+    );
+    const { connection } = build({ spawner: new FakeSpawner({ script }), noDefaultRoute: true });
+    const record = await connection.connect();
+    const config = readFileSync(paths.configFile, 'utf8');
+    await connection.disconnect();
+
+    assert.ok(record.pushedRoutes.includes('route 10.20.0.0 255.255.0.0'));
+    assert.ok(!record.pushedRoutes.some((route) => route.startsWith('route 0.0.0.0')));
+    assert.match(config, /^pull-filter ignore "route 0\.0\.0\.0 "$/m);
   });
 
   it('says which excluded networks it cannot keep outside the VPN', async () => {

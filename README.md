@@ -234,6 +234,9 @@ networks in `<includeroutes>` go through the VPN, and networks in
 Including `0.0.0.0/0` sends all IPv4 traffic to the VPN, and a gateway can push
 the same. An Azure gateway does not provide internet access itself, so public
 sites then stop working unless your organisation routes them onwards.
+`openp2s connect --no-default-route` ignores such a route and keeps the others, so
+only the virtual network goes through the VPN. Check that your organisation
+allows it.
 
 ## Troubleshooting
 

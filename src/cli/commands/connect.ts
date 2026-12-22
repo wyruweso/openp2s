@@ -16,6 +16,7 @@ import {
 } from '../../openvpn/ca.ts';
 import { locateOpenVpnBinary, requireLoadableBinary } from '../../openvpn/binary.ts';
 import { requireCertificateName } from '../../openvpn/certificateName.ts';
+import { withoutDefaultRoutes } from '../../openvpn/config.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
 import { ConnectionLock } from '../../platform/lock.ts';
 import { ensurePrivateDir } from '../../platform/paths.ts';
@@ -77,6 +78,8 @@ export interface ConnectOptions extends GlobalOptions {
    * buffer sizes are required. See README.md.
    */
   readonly azureCompat?: boolean;
+  /** Keep the default route outside the VPN, whatever the gateway or profile says. */
+  readonly noDefaultRoute?: boolean;
   /** Route every DNS query over the VPN. Explicit request only. */
   readonly dnsAll?: boolean;
   readonly dnsDomains?: readonly string[];
@@ -136,7 +139,8 @@ async function runConnect(
     await context.session.clear();
   }
 
-  const profile = await loadProfile(profilePath);
+  const loaded = await loadProfile(profilePath);
+  const profile = options.noDefaultRoute ? withoutDefaultRoutes(loaded) : loaded;
   const binary = locateOpenVpnBinary({
     repoRoot: context.repoRoot,
     ...(options.openvpnBinary ? { override: options.openvpnBinary } : {}),
@@ -264,6 +268,7 @@ async function runConnect(
     verb: ui.isVerbose ? 4 : 3,
     verifyName: certificateName,
     ...(options.azureCompat ? { azureCompat: true } : {}),
+    ...(options.noDefaultRoute ? { noDefaultRoute: true } : {}),
     ...(skipDns ? { skipDns: true } : {}),
     ...(options.dnsAll ? { dnsAllDomains: true } : {}),
     ...(options.dnsDomains ? { extraDnsDomains: options.dnsDomains } : {}),

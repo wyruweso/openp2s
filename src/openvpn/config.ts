@@ -99,6 +99,30 @@ function routeDirectives(profile: AzureVpnProfile, guardGateway: boolean): strin
   ];
 }
 
+/** How a gateway asks for all traffic, as the prefixes pull-filter matches. */
+const DEFAULT_ROUTE_OPTIONS = [
+  'redirect-gateway',
+  'route 0.0.0.0 ',
+  'route 128.0.0.0 128.0.0.0',
+  'route-ipv6 ::/',
+  'route-ipv6 2000::/3',
+  'route-ipv6 8000::/1',
+];
+
+export function isDefaultRoute(pushedOption: string): boolean {
+  return DEFAULT_ROUTE_OPTIONS.some((prefix) => pushedOption.startsWith(prefix));
+}
+
+/** The profile without included routes so wide that they mean all traffic. */
+export function withoutDefaultRoutes(profile: AzureVpnProfile): AzureVpnProfile {
+  return {
+    ...profile,
+    includeRoutes: profile.includeRoutes.filter(
+      ({ family, prefixLength }) => prefixLength > (family === 6 ? 3 : 1),
+    ),
+  };
+}
+
 export type CredentialDelivery =
   | { readonly kind: 'management'; readonly socketPath: string }
   | { readonly kind: 'file'; readonly path: string }
@@ -139,6 +163,8 @@ export interface RenderOptions {
   readonly keepLink?: boolean;
   /** Keep the connection to the gateway outside the tunnel, whatever is pushed. */
   readonly guardGateway?: boolean;
+  /** Ignore a default route the gateway pushes. */
+  readonly noDefaultRoute?: boolean;
   /**
    * Probe mode: `dev null`, `route-noexec`, `ifconfig-noexec`, so the run
    * cannot touch the host whatever uid it has. Everything a probe measures is
@@ -295,6 +321,10 @@ export function renderOpenVpnConfig(options: RenderOptions): string {
   const routes = options.probe ? [] : routeDirectives(profile, options.guardGateway ?? false);
   if (routes.length > 0) {
     lines.push('', '# Routes from the profile; the gateway pushes its own.', ...routes);
+  }
+
+  if (options.noDefaultRoute) {
+    lines.push('', ...DEFAULT_ROUTE_OPTIONS.map((prefix) => `pull-filter ignore "${prefix}"`));
   }
 
   if (options.probe) {
