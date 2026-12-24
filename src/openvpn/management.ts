@@ -67,6 +67,8 @@ export interface ManagementServerOptions {
   readonly onRefreshFailed?: (error: unknown) => void;
   /** Diagnostics. Never receives the password. */
   readonly onDebug?: (message: string) => void;
+  /** Called with OpenVPN's own pid, while it is certainly still running. */
+  readonly onPid?: (pid: number) => void;
   /** Called if the gateway rejects the credentials. */
   readonly onAuthFailed?: () => void;
 }
@@ -210,6 +212,9 @@ export class ManagementServer {
     // Announce our version immediately, before releasing the hold, so that
     // client_version is already set if a password is requested at once.
     this.send(`version ${CLIENT_VERSION}`);
+
+    // The process we started is sudo, not OpenVPN, so ask OpenVPN which it is.
+    this.send('pid');
   }
 
   private ingest(chunk: string): void {
@@ -315,6 +320,12 @@ export class ManagementServer {
       return;
     }
 
+    const pid = /^SUCCESS: pid=(\d+)$/.exec(line)?.[1];
+    if (pid) {
+      this.options.onPid?.(Number(pid));
+      return;
+    }
+
     if (line.startsWith(">PASSWORD:Need 'Auth'")) {
       this.answerCredentialRequest();
       return;
@@ -335,6 +346,16 @@ export class ManagementServer {
       );
       return;
     }
+  }
+
+  /**
+   * Ask OpenVPN to exit. False when it is not connected, so nothing was asked.
+   * Works where a signal does not: we may not signal the root-owned sudo.
+   */
+  requestStop(): boolean {
+    if (!this.connection) return false;
+    this.send('signal SIGTERM');
+    return true;
   }
 
   /**

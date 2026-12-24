@@ -42,6 +42,12 @@ export function processStartTime(pid: number): number | undefined {
   }
 }
 
+/** A process, told apart from a later one that was given the same pid. */
+export interface ProcessIdentity {
+  readonly pid: number;
+  readonly startTime: number;
+}
+
 /**
  * Is this exactly the process we recorded?
  *

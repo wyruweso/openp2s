@@ -26,9 +26,16 @@ class FakeDns implements DnsConfigurator {
     throw new Error('teardown must never configure DNS');
   }
 
-  async revert(iface: string): Promise<void> {
+  /** The link had already gone, or its name now belongs to another one. */
+  linkGone = false;
+  readonly indexes: Array<number | undefined> = [];
+
+  async revert(iface: string, index?: number): Promise<boolean> {
     if (this.failOnRevert) throw this.failOnRevert;
+    this.indexes.push(index);
+    if (this.linkGone) return false;
     this.reverted.push(iface);
+    return true;
   }
 }
 
@@ -69,7 +76,7 @@ describe('teardown: ordering', () => {
     );
 
     assert.deepEqual(dns.reverted, ['tun0']);
-    assert.equal(result.dnsReverted, true);
+    assert.equal(result.dnsCleared, true);
     assert.equal(result.complete, true);
   });
 
@@ -82,9 +89,34 @@ describe('teardown: ordering', () => {
     );
 
     assert.deepEqual(dns.reverted, [], 'DNS must be left alone');
-    assert.equal(result.dnsReverted, false);
+    assert.equal(result.dnsCleared, false);
     assert.equal(result.complete, false);
     assert.ok(result.problems.some((p) => /leaving DNS configured/.test(p)));
+  });
+
+  it('is complete, without claiming to have reverted, when the link has gone', async () => {
+    // The usual case: tun0 goes with OpenVPN, and resolved forgets its DNS.
+    dns.linkGone = true;
+    const progress: string[] = [];
+    const result = await teardownConnection(
+      { interfaceName: 'tun0', interfaceIndex: 7, dnsConfigured: true },
+      { dns, stopTunnel: async () => true, onProgress: (message) => progress.push(message) },
+    );
+
+    assert.deepEqual(dns.indexes, [7], 'the recorded index is what tells the links apart');
+    assert.equal(result.dnsCleared, true);
+    assert.equal(result.complete, true);
+    assert.ok(!progress.some((message) => /Reverted DNS/.test(message)), String(progress));
+  });
+
+  it('does not say it reverted DNS when that failed', async () => {
+    dns.failOnRevert = new Error('resolvectl is gone');
+    const progress: string[] = [];
+    await teardownConnection(
+      { interfaceName: 'tun0', dnsConfigured: true },
+      { dns, stopTunnel: async () => true, onProgress: (message) => progress.push(message) },
+    );
+    assert.ok(!progress.some((message) => /Reverted DNS/.test(message)), String(progress));
   });
 
   it('does not touch DNS when none was configured', async () => {
@@ -258,6 +290,21 @@ describe('teardown: stopping a process it did not spawn', () => {
     assert.equal(result.complete, true);
   });
 
+  it('keeps the session recoverable when only sudo can be signalled', async () => {
+    const child = await spawnChild({ ignoresSigterm: true });
+    const sent: string[] = [];
+    const result = await teardownConnection(
+      {
+        openvpnPid: child.pid,
+        openvpnStartTime: processStartTime(child.pid ?? 0),
+        pidIsSudo: true,
+      },
+      { dns, signal: realSignal(sent), graceMs: 0 },
+    );
+    assert.deepEqual(sent, ['SIGTERM']);
+    assert.equal(result.complete, false);
+  });
+
   it('escalates to SIGKILL when SIGTERM is ignored', async () => {
     // openvpn can be wedged in a syscall, or trapping SIGTERM while it tries
     // to close a tunnel that is already gone. Without escalation the teardown
@@ -352,7 +399,7 @@ describe('teardown: incomplete DNS state', () => {
       { dns, stopTunnel: async () => true },
     );
 
-    assert.equal(result.dnsReverted, false);
+    assert.equal(result.dnsCleared, false);
     assert.equal(result.complete, false, 'unrevertable DNS must not read as complete');
     assert.ok(result.problems.some((p) => /records no interface name/.test(p)));
     assert.ok(result.problems.some((p) => /resolvectl status/.test(p)));

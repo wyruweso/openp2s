@@ -96,6 +96,10 @@ export function buildProgram(): Command {
       'sign-in flow: browser (loopback + PKCE, default) or device-code for a headless machine',
     )
     .option('--scope <scope>', 'override the OAuth scope')
+    .option(
+      '--non-interactive',
+      'never start a sign-in: renew the cached session silently, or exit 6 if a person must sign in',
+    )
     .option('--openvpn-binary <path>', 'override the OpenP2S OpenVPN binary')
     .option(
       '--allow-unsupported-openvpn',
@@ -103,6 +107,7 @@ export function buildProgram(): Command {
     )
     .option('--name <name>', 'name this connection, to run it next to another one')
     .option('--timeout <seconds>', 'how long to wait for the tunnel', '90')
+    .option('--askpass', 'have sudo ask for the password through the program in SUDO_ASKPASS')
     .option(
       '--allow-system-trust-store',
       'connect a pinned-root profile using the system CA store (a weaker policy)',
@@ -112,6 +117,10 @@ export function buildProgram(): Command {
       'send the Azure OCC string and peer-info; only if a gateway rejects the session',
     )
     .option('--no-dns', 'do not apply the profile DNS settings')
+    .option(
+      '--no-default-route',
+      'keep internet traffic outside the VPN, even if the gateway or profile sends it all through',
+    )
     .option('--dns-all', 'route every DNS query over the VPN (~.), not just profile suffixes')
     .option('--dns-domain <suffix...>', 'extra DNS suffixes to route over the VPN')
     .option(
@@ -128,15 +137,18 @@ export function buildProgram(): Command {
           ? { authFlow: parseAuthFlow(options['auth']) }
           : {}),
         ...(typeof options['scope'] === 'string' ? { scope: options['scope'] } : {}),
+        ...(options['nonInteractive'] === true ? { nonInteractive: true } : {}),
         ...(typeof options['openvpnBinary'] === 'string'
           ? { openvpnBinary: options['openvpnBinary'] }
           : {}),
         ...(options['allowUnsupportedOpenvpn'] === true ? { allowUnsupportedOpenvpn: true } : {}),
         ...(options['allowSystemTrustStore'] === true ? { allowSystemTrustStore: true } : {}),
+        ...(options['askpass'] === true ? { askpass: true } : {}),
         ...(typeof options['verifyName'] === 'string' ? { verifyName: options['verifyName'] } : {}),
         // commander's --no-dns sets dns:false.
         ...(options['experimentalAzureCompat'] === true ? { azureCompat: true } : {}),
         ...(options['dns'] === false ? { noDns: true } : {}),
+        ...(options['defaultRoute'] === false ? { noDefaultRoute: true } : {}),
         ...(options['dnsAll'] === true ? { dnsAll: true } : {}),
         ...(Array.isArray(options['dnsDomain'])
           ? { dnsDomains: options['dnsDomain'] as string[] }
@@ -315,6 +327,10 @@ export function buildProgram(): Command {
       'sign-in flow: browser (loopback + PKCE, default) or device-code for a headless machine',
     )
     .option('--scope <scope>', 'override the OAuth scope')
+    .option(
+      '--no-browser',
+      'print the sign-in URL and the port to forward over SSH instead of opening a browser here',
+    )
     .action(async (profile: string, options: Record<string, unknown>, command: Command) => {
       process.exitCode = await authLoginCommand(profile, {
         ...rootOptions(command),
@@ -324,6 +340,8 @@ export function buildProgram(): Command {
           ? { authFlow: parseAuthFlow(options['auth']) }
           : {}),
         ...(typeof options['scope'] === 'string' ? { scope: options['scope'] } : {}),
+        // commander's --no-browser sets browser:false.
+        ...(options['browser'] === false ? { noBrowser: true } : {}),
       });
     });
 

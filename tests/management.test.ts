@@ -359,6 +359,40 @@ describe('ManagementServer: protocol', () => {
   });
 });
 
+describe('finding and stopping OpenVPN', () => {
+  it('asks OpenVPN for its own pid, and reports the answer', async () => {
+    const pids: number[] = [];
+    const created = new ManagementServer({
+      socketPath,
+      credentials: { username: 'AzureAD', password: 'short' },
+      onPid: (pid) => pids.push(pid),
+    });
+    await created.start();
+    server = created;
+    const client = new FakeOpenVpnClient();
+    await client.connect(socketPath);
+    await client.until(() => client.received.includes('pid'));
+
+    client.send('SUCCESS: pid=nonsense');
+    client.send('SUCCESS: pid=4321');
+    await client.until(() => pids.length > 0);
+    assert.deepEqual(pids, [4321]);
+    client.close();
+  });
+
+  it('can ask OpenVPN to stop, and says when there is nobody to ask', async () => {
+    const created = await startServer('short');
+    assert.equal(created.requestStop(), false);
+
+    const client = new FakeOpenVpnClient();
+    await client.connect(socketPath);
+    await client.until(() => client.received.includes('version 5'));
+    assert.equal(created.requestStop(), true);
+    await client.until(() => client.received.includes('signal SIGTERM'));
+    client.close();
+  });
+});
+
 describe('credential requests after a reconnect', () => {
   const decodedPassword = (lines: readonly string[]): string[] => {
     const passwords: string[] = [];

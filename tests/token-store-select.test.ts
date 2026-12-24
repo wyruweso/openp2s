@@ -31,6 +31,7 @@ function options(
     mode: 'keyring',
     keyring: () => keyringStore,
     keyringAvailable: () => Promise.resolve(overrides.available ?? true),
+    systemdCreds: () => keyringStore,
     file: () => fileStore,
     fileLocation: '/home/user/.local/state/openp2s/cache',
     ...overrides,
@@ -49,6 +50,7 @@ describe('tokenStoreMode', () => {
     assert.equal(tokenStoreMode({ OPENP2S_TOKEN_STORE: 'Keyring' }), 'keyring');
     assert.equal(tokenStoreMode({ OPENP2S_TOKEN_STORE: 'file' }), 'file');
     assert.equal(tokenStoreMode({ OPENP2S_TOKEN_STORE: 'memory' }), 'memory');
+    assert.equal(tokenStoreMode({ OPENP2S_TOKEN_STORE: 'systemd-creds' }), 'systemd-creds');
   });
 
   it('rejects anything else rather than guessing', () => {
@@ -67,6 +69,16 @@ describe('chooseTokenStore', () => {
     const choice = await chooseTokenStore(opts);
     assert.equal(choice.store, opts.fileStore);
     assert.equal(choice.location, opts.fileLocation);
+  });
+
+  it('seals an existing session in systemd-creds mode', async () => {
+    const opts = options({ mode: 'systemd-creds', available: false });
+    await opts.fileStore.save(KEY, 'session');
+    const { store } = await chooseTokenStore(opts);
+
+    assert.equal(await store.load(KEY), 'session');
+    assert.deepEqual(await opts.fileStore.list(), []);
+    assert.deepEqual(await opts.keyringStore.list(), [KEY]);
   });
 
   it('refuses to fall back to the file in keyring mode', async () => {
