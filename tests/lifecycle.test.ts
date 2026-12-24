@@ -1358,7 +1358,7 @@ describe('a tunnel that drops and comes back', () => {
   });
 });
 
-describe('a PUSH_REPLY sent in parts', () => {
+describe('OpenVPN log parsing', () => {
   const push = (options: string): string =>
     `PUSH: Received control message: 'PUSH_REPLY,${options}'`;
   const FIRST = push('dhcp-option DNS 10.0.0.4,route 10.1.0.0 255.255.0.0,push-continuation 2');
@@ -1370,6 +1370,41 @@ describe('a PUSH_REPLY sent in parts', () => {
     tunnel.start();
     return { spawner, tunnel };
   }
+
+  it('rejects malformed addresses and mismatched families', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([
+      'TCP connection established with [AF_INET]999.0.0.1:443',
+      'net_addr_v4_add: 10.0.0.256/24 dev tun0',
+      'net_addr_v4_add: 10.0.0.1/33 dev tun0',
+      'net_addr_v4_add: fd00::1/24 dev tun0',
+      'net_addr_v6_add: 10.0.0.1/24 dev tun0',
+      'net_addr_v6_add: fd00:::1/64 dev tun0',
+      'net_addr_v6_add: fd00::1/129 dev tun0',
+      'net_addr_v6_add: fd00::1/64 dev tun0/other',
+      push('echo net_addr_v4_add: 10.0.0.1/24 dev tun0,push-continuation 2'),
+    ]);
+    assert.equal(tunnel.details.gatewayAddress, undefined);
+    assert.equal(tunnel.details.assignedAddress, undefined);
+    assert.equal(tunnel.details.interfaceName, undefined);
+    assert.equal(tunnel.details.linkGeneration, 0);
+  });
+
+  it('keeps the full interface name and its current address', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([
+      'TCP connection established with [AF_INET]203.0.113.10:443',
+      'net_addr_v6_add: 2001:db8::1/64 dev tun-vpn.1',
+    ]);
+    assert.equal(tunnel.details.gatewayAddress, '203.0.113.10');
+    assert.equal(tunnel.details.interfaceName, 'tun-vpn.1');
+    assert.equal(tunnel.details.assignedAddress, '2001:db8::1');
+    spawner.process.emitLog(['TUN/TAP device tun-vpn.2 opened']);
+    assert.equal(tunnel.details.interfaceName, 'tun-vpn.2');
+    assert.equal(tunnel.details.assignedAddress, undefined);
+    spawner.process.emitLog(['net_addr_v4_add: 10.1.2.3/32 dev tun-vpn.2']);
+    assert.equal(tunnel.details.assignedAddress, '10.1.2.3');
+  });
 
   it('keeps what every part carried', () => {
     const { spawner, tunnel } = started();

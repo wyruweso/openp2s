@@ -15,6 +15,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { isIP, isIPv4 } from 'node:net';
+import { isValidInterfaceName } from '../network/dns.ts';
 import { redact, TunnelError } from '../errors.ts';
 import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
 
@@ -135,7 +136,7 @@ export class NodeProcessSpawner implements ProcessSpawner {
  */
 const PATTERNS = {
   /** "TCP connection established with [AF_INET]a.b.c.d:443" */
-  tcp: /TCP connection established with (?:\[AF_INET\]([\d.]+):\d+)?/,
+  tcp: /TCP connection established with (?:\[AF_INET\]([\d.]+):\d+(?=\s|$))?/,
   /** "Control Channel: TLSv1.3, cipher TLSv1.3 TLS_AES_256_GCM_SHA384" */
   tlsCipher: /Control Channel: (TLSv[\d.]+), cipher (\S+(?: \S+)?)/,
   /** Earlier TLS evidence, before the control channel line. */
@@ -151,9 +152,9 @@ const PATTERNS = {
   /** key-method-2 accepted; the gateway took our credentials. */
   authOk: /Peer Connection Initiated|SENT CONTROL|PUSH: Received control message/,
   /** "TUN/TAP device tun0 opened" */
-  device: /TUN\/TAP device (\w+) opened/,
+  device: /TUN\/TAP device (\S+) opened/,
   /** "net_addr_v4_add: 172.16.0.5/24 dev tun0" */
-  address: /net_addr_v[46]_add:\s+([0-9a-fA-F.:]+)\/\d+\s+dev\s+(\w+)/,
+  address: /net_addr_v([46])_add:\s+([0-9a-fA-F.:]+)\/(\d{1,3})\s+dev\s+(\S+)/,
   /** "PUSH: Received control message: 'PUSH_REPLY,route 10.0.0.0 255.0.0.0,...'" */
   pushReply: /PUSH: Received control message:\s*'PUSH_REPLY,(.*)'/,
   /** The milestone that means the tunnel is usable. */
@@ -184,7 +185,8 @@ export function parsePushedDnsServers(pushOptions: string): string[] {
   for (const entry of pushOptions.split(',')) {
     const match = /^dhcp-option\s+DNS6?\s+(\S+)$/.exec(entry.trim());
     const address = match?.[1];
-    if (address && isIP(address) !== 0 && !servers.includes(address)) {
+    // The gateway cannot choose a local interface scope.
+    if (address && !address.includes('%') && isIP(address) !== 0 && !servers.includes(address)) {
       servers.push(address);
     }
   }
@@ -512,7 +514,7 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     // ---- stage tracking ------------------------------------------------
     const tcp = PATTERNS.tcp.exec(line);
     if (tcp) {
-      this.details.gatewayAddress = tcp[1];
+      this.details.gatewayAddress = tcp[1] && isIPv4(tcp[1]) ? tcp[1] : undefined;
       this.reachStage('tcp');
     }
     const cipher = PATTERNS.tlsCipher.exec(line);
@@ -560,20 +562,25 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     }
 
     const device = PATTERNS.device.exec(line);
-    if (device?.[1]) {
+    if (device?.[1] && isValidInterfaceName(device[1])) {
       this.details.linkGeneration += 1;
       this.details.interfaceName = device[1];
+      this.details.assignedAddress = undefined;
       this.reachStage('tun');
     }
 
-    const address = PATTERNS.address.exec(line);
-    if (address?.[1]) {
+    const [, family, address, prefix, iface] = PATTERNS.address.exec(line) ?? [];
+    if (
+      address &&
+      isIP(address) === Number(family) &&
+      Number(prefix) <= (family === '4' ? 32 : 128) &&
+      iface &&
+      isValidInterfaceName(iface)
+    ) {
       // Counted here as well: a kernel (DCO) device is announced in other words.
       this.details.linkGeneration += 1;
-      this.details.assignedAddress = address[1];
-      if (address[2] && !this.details.interfaceName) {
-        this.details.interfaceName = address[2];
-      }
+      this.details.assignedAddress = address;
+      this.details.interfaceName = iface;
     }
 
     if (PATTERNS.completed.test(line)) {
