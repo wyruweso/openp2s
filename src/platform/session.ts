@@ -22,8 +22,10 @@ export interface SessionRecord {
   readonly version: 1;
   readonly profileName: string;
   readonly gateway: string;
-  /** pid of the openvpn process, which may be a sudo child. */
+  /** pid of the openvpn process, or of the sudo that started it if that is all we know. */
   readonly openvpnPid: number | undefined;
+  /** sudo forwards SIGTERM but cannot forward SIGKILL. */
+  readonly pidIsSudo?: boolean;
   /**
    * Start time of that process, from /proc.
    *
