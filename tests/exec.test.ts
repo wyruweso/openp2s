@@ -104,6 +104,34 @@ describe('no shell, ever', () => {
   });
 });
 
+describe('stdin', () => {
+  it('hands input to the child on stdin and closes it', async () => {
+    // cat only exits on end of input, so a stdin left open would time out.
+    const result = await runner.run('cat', [], { input: 'line one\nline two', timeoutMs: 5_000 });
+    assert.equal(result.stdout, 'line one\nline two');
+  });
+
+  it('keeps input out of argv', async () => {
+    const recorder = new RecordingCommandRunner();
+    await recorder.run('systemd-creds', ['encrypt', '-', 'out'], { input: 'secret-value' });
+    assert.ok(!recorder.commandLines.join(' ').includes('secret-value'));
+    assert.equal(recorder.calls[0]?.options.input, 'secret-value');
+  });
+
+  it('gives the child no stdin at all without input', async () => {
+    // Not an open pipe nobody writes to: a reader must see end of input at once.
+    const result = await runner.run('cat', [], { timeoutMs: 5_000 });
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, '');
+  });
+
+  it('reports the exit status of a child that never reads its input', async () => {
+    // The pipe closes under the write; that is not a crash.
+    const result = await runner.run('sh', ['-c', 'exit 3'], { input: 'x'.repeat(1 << 20) });
+    assert.equal(result.code, 3);
+  });
+});
+
 describe('the recording runner matches the real one', () => {
   it('records exact argv', async () => {
     const recorder = new RecordingCommandRunner();

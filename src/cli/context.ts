@@ -18,6 +18,7 @@ import {
 } from '../auth/cache/secretServiceStore.ts';
 import { LazyTokenCacheStore, chooseTokenStore, tokenStoreMode } from '../auth/cache/select.ts';
 import type { TokenCacheStore } from '../auth/cache/store.ts';
+import { SystemdCredsTokenCacheStore } from '../auth/cache/systemdCredsStore.ts';
 import { openInBrowser, remoteSignIn } from '../auth/browser.ts';
 import type { InteractiveFlow } from '../auth/entra.ts';
 import { EntraAuthenticator } from '../auth/entra.ts';
@@ -103,6 +104,11 @@ export function createCacheStore(context: CommandContext): TokenCacheStore {
       keyring: () => new SecretServiceTokenCacheStore(secretTool),
       keyringAvailable: () => secretServiceAvailable(secretTool),
       file: () => new FileTokenCacheStore({ directory: context.paths.cacheDir }),
+      systemdCreds: () =>
+        new SystemdCredsTokenCacheStore({
+          directory: context.paths.cacheDir,
+          runner: context.runner,
+        }),
       fileLocation: context.paths.cacheDir,
     }),
   );
