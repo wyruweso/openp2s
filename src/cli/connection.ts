@@ -25,12 +25,19 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { AuthOutcome, TokenSource } from '../auth/entra.ts';
 import { groupTokenWarning } from '../auth/groupToken.ts';
 import { RuntimeCredentials, writePrivateFile } from '../auth/runtimeCredentials.ts';
-import { AuthUnreachableError, describeError, OpenP2SError, TunnelError } from '../errors.ts';
+import {
+  AuthError,
+  AuthUnreachableError,
+  describeError,
+  OpenP2SError,
+  TunnelError,
+} from '../errors.ts';
 import { AZURE_USERNAME } from '../openvpn/azureCompat.ts';
 import { ManagementServer, supportsMultilinePassword } from '../openvpn/management.ts';
 import {
   assertTokenFits,
   tokenPressureWarning,
+  unknownLimitWarning,
   type CredentialLimits,
 } from '../auth/tokenLimits.ts';
 import type { OpenVpnBinary } from '../openvpn/binary.ts';
@@ -53,10 +60,11 @@ import {
   privateLinkWarning,
   type DnsConfigurator,
 } from '../network/dns.ts';
+import { interfaceIndex } from '../network/links.ts';
 import type { AzureVpnProfile } from '../profile/types.ts';
 import { ensurePrivateDir, type OpenP2SPaths } from '../platform/paths.ts';
 import type { Elevator } from '../platform/privilege.ts';
-import { processStartTime } from '../platform/lock.ts';
+import { processStartTime, type ProcessIdentity } from '../platform/lock.ts';
 import { SessionStore, type SessionRecord } from '../platform/session.ts';
 import { teardownConnection, type TeardownResult } from './teardown.ts';
 
@@ -103,8 +111,8 @@ export interface ConnectionOptions {
    * binary supports it; this is an escape hatch.
    */
   readonly useCredentialsFile?: boolean;
-  /** Credential size limits reported by the build. */
-  readonly credentialLimits?: CredentialLimits;
+  /** Credential size limits reported by the build. 'unknown' skips the size check. */
+  readonly credentialLimits?: CredentialLimits | 'unknown';
   /** How long, and how often, a reconnect asks an Entra it cannot reach. */
   readonly renewalRetry?: { readonly windowMs: number; readonly intervalMs: number };
   /**
@@ -128,6 +136,7 @@ interface EstablishedState {
   interfaceName?: string;
   /** The link DNS was applied to; see TunnelDetails.linkGeneration. */
   dnsLinkGeneration?: number;
+  interfaceIndex?: number | undefined;
   dnsConfigured: boolean;
 }
 
@@ -137,6 +146,8 @@ export class Connection {
   private readonly session: SessionStore;
   private tunnel: OpenVpnProcess | undefined;
   private management: ManagementServer | undefined;
+  /** OpenVPN's own process, as it reported it. The child is sudo's. */
+  private openvpn: ProcessIdentity | undefined;
   private cleaning: Promise<void> | undefined;
   private pendingReconnect: TunnelDetails | undefined;
   private handlingReconnect = false;
@@ -144,6 +155,7 @@ export class Connection {
   private readonly established: EstablishedState = { dnsConfigured: false };
   /** Set when a teardown could not finish; the caller must not forget us. */
   private teardownIncomplete = false;
+  private renewalFailure: AuthError | undefined;
 
   constructor(options: ConnectionOptions) {
     this.options = options;
@@ -209,7 +221,9 @@ export class Connection {
     // token past USER_PASS_LEN silently, and the resulting AUTH_FAILED gives
     // no hint at the real cause.
     const limits = this.options.credentialLimits;
-    if (limits) {
+    if (limits === 'unknown') {
+      events?.onWarning?.(unknownLimitWarning(outcome.accessToken));
+    } else if (limits) {
       assertTokenFits(outcome.accessToken, limits);
       const pressure = tokenPressureWarning(outcome.accessToken, limits);
       if (pressure) events?.onWarning?.(pressure);
@@ -236,8 +250,14 @@ export class Connection {
         socketPath: paths.managementSocket,
         credentials: { username: AZURE_USERNAME, password: outcome.accessToken },
         refreshPassword: () => this.currentToken(outcome),
+        onPid: (pid) => {
+          const startTime = processStartTime(pid);
+          if (startTime !== undefined) this.openvpn = { pid, startTime };
+        },
         onRefreshFailed: (error) => {
           if (this.cleaning) return;
+          // Management stops OpenVPN here. Its exit status loses the reason.
+          if (error instanceof AuthError) this.renewalFailure = error;
           events?.onWarning?.(
             `could not get a current Entra token to reconnect with: ${describeError(error)}. ` +
               'Stopping OpenVPN; run connect again.',
@@ -252,8 +272,11 @@ export class Connection {
       this.established.managementSocketPath = server.path;
     } else {
       events?.onWarning?.(
-        `OpenVPN ${binary.upstreamVersion ?? 'build'} predates the multi-line management ` +
-          'password (2.7.2); falling back to a 0600 credentials file',
+        binary.upstreamVersion
+          ? `OpenVPN ${binary.upstreamVersion} predates the multi-line management ` +
+              'password (2.7.2); falling back to a 0600 credentials file'
+          : "this OpenVPN's version is unknown, so it may not support the multi-line management " +
+              'password (2.7.2); using a 0600 credentials file',
       );
       await this.credentials.write(outcome.accessToken);
       credentialsPath = this.credentials.path;
@@ -290,7 +313,8 @@ export class Connection {
       // tunnel has just cut itself off, so start again with a way around it.
       events?.onLogLine?.('a pushed route covers the gateway itself; connecting again around it');
       await tunnel.stop(this.options.stopGracePeriodMs);
-      if (!tunnel.hasExited) throw new TunnelError('could not restart openvpn');
+      if (!tunnel.isGone) throw new TunnelError('could not restart openvpn');
+      this.openvpn = undefined;
       tunnel = await this.startOpenVpn(credentials, true);
       details = await tunnel.waitForConnection();
     }
@@ -304,11 +328,11 @@ export class Connection {
       version: 1,
       profileName: profile.name,
       gateway: profile.gateway,
-      openvpnPid: tunnel.pid,
-      openvpnStartTime: tunnel.pid === undefined ? undefined : processStartTime(tunnel.pid),
+      ...this.processFields(),
       ownerPid: process.pid,
       ownerStartTime: this.management ? processStartTime(process.pid) : undefined,
       interfaceName: details.interfaceName,
+      interfaceIndex: this.established.interfaceIndex,
       assignedAddress: details.assignedAddress,
       ...this.dnsFields(dnsServers),
       pushedRoutes: details.pushedRoutes,
@@ -382,6 +406,9 @@ export class Connection {
     const tunnel = new OpenVpnProcess({
       command: plan.command,
       args: plan.args,
+      elevated: plan.elevated,
+      identity: () => this.openvpn,
+      requestStop: () => this.management?.requestStop() ?? false,
       connectTimeoutMs: this.options.connectTimeoutMs ?? 90_000,
       ...(this.options.noDefaultRoute ? { noDefaultRoute: true } : {}),
       ...(this.options.spawner ? { spawner: this.options.spawner } : {}),
@@ -452,6 +479,7 @@ export class Connection {
     }
 
     const { interfaceName, linkGeneration } = details;
+    this.established.interfaceIndex = interfaceIndex(interfaceName);
     const domains = this.routedDomains;
 
     const warning = privateLinkWarning(servers, domains, this.options.dnsAllDomains ?? false);
@@ -465,6 +493,19 @@ export class Connection {
     this.established.dnsLinkGeneration = linkGeneration;
     events?.onDnsConfigured?.(servers, profile.dnsSuffixes);
     return servers;
+  }
+
+  /** The process to record, signal and watch: OpenVPN if known, or else the child. */
+  private processFields(): Pick<SessionRecord, 'openvpnPid' | 'openvpnStartTime' | 'pidIsSudo'> {
+    if (this.openvpn) {
+      return { openvpnPid: this.openvpn.pid, openvpnStartTime: this.openvpn.startTime };
+    }
+    const pid = this.tunnel?.pid;
+    return {
+      openvpnPid: pid,
+      ...(this.tunnel?.childIsSudo ? { pidIsSudo: true } : {}),
+      openvpnStartTime: pid === undefined ? undefined : processStartTime(pid),
+    };
   }
 
   /** What the session record says about DNS, given the servers applied. */
@@ -536,6 +577,7 @@ export class Connection {
     try {
       const updated = await this.updateSession({
         interfaceName: details.interfaceName,
+        interfaceIndex: details.interfaceName ? interfaceIndex(details.interfaceName) : undefined,
         assignedAddress: details.assignedAddress,
         pushedRoutes: details.pushedRoutes,
         reconnecting: undefined,
@@ -600,12 +642,13 @@ export class Connection {
    * asked again for a while first: the network is often not back yet either.
    */
   private async currentToken(session: AuthOutcome): Promise<string> {
+    const { credentialLimits } = this.options;
     const { windowMs, intervalMs } = this.options.renewalRetry ?? RENEWAL_RETRY;
     const deadline = Date.now() + windowMs;
     for (;;) {
       try {
         const outcome = await this.options.authenticator.acquireTokenSilently(session);
-        assertTokenFits(outcome.accessToken, this.options.credentialLimits);
+        if (credentialLimits !== 'unknown') assertTokenFits(outcome.accessToken, credentialLimits);
         return outcome.accessToken;
       } catch (error) {
         const retry = error instanceof AuthUnreachableError && Date.now() < deadline;
@@ -633,23 +676,19 @@ export class Connection {
    * `disconnect` has the pid, the interface and the paths it needs.
    */
   private async writeRecoveryRecord(result: TeardownResult): Promise<void> {
-    const tunnel = this.tunnel;
     const profile = this.options.profile;
 
     try {
       const existing = await this.session.read();
-      const dnsRemains = this.established.dnsConfigured && !result.dnsReverted;
+      const dnsRemains = this.established.dnsConfigured && !result.dnsCleared;
       const record: SessionRecord = {
         version: 1,
         profileName: existing?.profileName ?? profile.name,
         gateway: existing?.gateway ?? profile.gateway,
-        openvpnPid: result.tunnelStopped ? undefined : tunnel?.pid,
-        openvpnStartTime:
-          result.tunnelStopped || tunnel?.pid === undefined
-            ? undefined
-            : processStartTime(tunnel.pid),
+        ...(result.tunnelStopped ? { openvpnPid: undefined } : this.processFields()),
         ownerPid: process.pid,
         interfaceName: this.established.interfaceName,
+        interfaceIndex: this.established.interfaceIndex,
         assignedAddress: existing?.assignedAddress,
         // Only what is still installed. DNS that was reverted, or never applied,
         // must not be described as outstanding, or no retry could ever finish.
@@ -710,6 +749,10 @@ export class Connection {
     return this.tunnel?.details.failureReason;
   }
 
+  get renewalError(): AuthError | undefined {
+    return this.renewalFailure;
+  }
+
   /** The gateway certificate's CN, once verified. */
   get certificateName(): string | undefined {
     return this.tunnel?.details.certificateName;
@@ -759,9 +802,9 @@ export class Connection {
 
     const result = await teardownConnection(
       {
-        openvpnPid: tunnel?.pid,
-        openvpnStartTime: tunnel?.pid === undefined ? undefined : processStartTime(tunnel.pid),
+        ...this.processFields(),
         interfaceName: this.established.interfaceName,
+        interfaceIndex: this.established.interfaceIndex,
         dnsConfigured: this.established.dnsConfigured,
         artifacts: [
           this.established.credentialsPath
@@ -777,13 +820,12 @@ export class Connection {
         ...(this.options.stopGracePeriodMs !== undefined
           ? { graceMs: this.options.stopGracePeriodMs }
           : {}),
-        // We own the child, so we learn of its exit from the process handle
-        // rather than by polling a pid. That is both accurate and immune to
-        // pid reuse.
+        // The child is ours, but it is sudo and not OpenVPN. OpenVpnProcess
+        // knows how to reach the one behind it, and whether it has gone.
         stopTunnel: async () => {
-          if (!tunnel || tunnel.hasExited) return true;
+          if (!tunnel) return true;
           await tunnel.stop(this.options.stopGracePeriodMs);
-          return tunnel.hasExited;
+          return tunnel.isGone;
         },
         ...(events?.onWarning ? { onWarning: events.onWarning } : {}),
       },

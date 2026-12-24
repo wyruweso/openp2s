@@ -15,7 +15,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { isIP, isIPv4 } from 'node:net';
+import { isValidInterfaceName } from '../network/dns.ts';
 import { redact, TunnelError } from '../errors.ts';
+import { isProcessAlive, type ProcessIdentity } from '../platform/lock.ts';
 import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
 import { isDefaultRoute } from './config.ts';
 
@@ -136,7 +138,7 @@ export class NodeProcessSpawner implements ProcessSpawner {
  */
 const PATTERNS = {
   /** "TCP connection established with [AF_INET]a.b.c.d:443" */
-  tcp: /TCP connection established with (?:\[AF_INET\]([\d.]+):\d+)?/,
+  tcp: /TCP connection established with (?:\[AF_INET\]([\d.]+):\d+(?=\s|$))?/,
   /** "Control Channel: TLSv1.3, cipher TLSv1.3 TLS_AES_256_GCM_SHA384" */
   tlsCipher: /Control Channel: (TLSv[\d.]+), cipher (\S+(?: \S+)?)/,
   /** Earlier TLS evidence, before the control channel line. */
@@ -152,9 +154,9 @@ const PATTERNS = {
   /** key-method-2 accepted; the gateway took our credentials. */
   authOk: /Peer Connection Initiated|SENT CONTROL|PUSH: Received control message/,
   /** "TUN/TAP device tun0 opened" */
-  device: /TUN\/TAP device (\w+) opened/,
+  device: /TUN\/TAP device (\S+) opened/,
   /** "net_addr_v4_add: 172.16.0.5/24 dev tun0" */
-  address: /net_addr_v[46]_add:\s+([0-9a-fA-F.:]+)\/\d+\s+dev\s+(\w+)/,
+  address: /net_addr_v([46])_add:\s+([0-9a-fA-F.:]+)\/(\d{1,3})\s+dev\s+(\S+)/,
   /** "PUSH: Received control message: 'PUSH_REPLY,route 10.0.0.0 255.0.0.0,...'" */
   pushReply: /PUSH: Received control message:\s*'PUSH_REPLY,(.*)'/,
   /** The milestone that means the tunnel is usable. */
@@ -185,7 +187,8 @@ export function parsePushedDnsServers(pushOptions: string): string[] {
   for (const entry of pushOptions.split(',')) {
     const match = /^dhcp-option\s+DNS6?\s+(\S+)$/.exec(entry.trim());
     const address = match?.[1];
-    if (address && isIP(address) !== 0 && !servers.includes(address)) {
+    // The gateway cannot choose a local interface scope.
+    if (address && !address.includes('%') && isIP(address) !== 0 && !servers.includes(address)) {
       servers.push(address);
     }
   }
@@ -201,9 +204,20 @@ export function pushedRouteCovers(route: string, address: string): boolean {
   return ((bits(network) ^ bits(address)) & bits(mask)) === 0;
 }
 
+const STOP_POLL_MS = 20;
+
+/** SIGKILL cannot be refused, but the kernel may take a moment to act on it. */
+const KILL_WAIT_MS = 200;
+
 export interface OpenVpnProcessOptions {
   readonly command: string;
   readonly args: readonly string[];
+  /** The command is sudo, so the child is not OpenVPN itself. */
+  readonly elevated?: boolean;
+  /** OpenVPN's own process, once it has said which that is. */
+  readonly identity?: () => ProcessIdentity | undefined;
+  /** Ask OpenVPN to exit without a signal. False if it could not be asked. */
+  readonly requestStop?: () => boolean;
   readonly spawner?: ProcessSpawner;
   /** How long to wait for "Initialization Sequence Completed". */
   readonly connectTimeoutMs?: number;
@@ -248,6 +262,8 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   private buffer = '';
   private connected = false;
   private dropped = false;
+  /** The last PUSH_REPLY said more parts follow, so the next one adds to it. */
+  private pushContinues = false;
   private exited = false;
   private exitInfo: { code: number | null; signal: string | null } | undefined;
   private readonly recentLines: string[] = [];
@@ -262,6 +278,10 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
 
   get pid(): number | undefined {
     return this.process?.pid;
+  }
+
+  get childIsSudo(): boolean {
+    return this.options.elevated === true;
   }
 
   get hasExited(): boolean {
@@ -327,6 +347,8 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     child.onStderr((chunk) => this.ingest(chunk));
 
     child.onError((error: Error) => {
+      // Node reports a signal it could not send here as well, and that is no exit.
+      if (child.pid !== undefined) return;
       this.exited = true;
       this.emit('exit', { code: null, signal: null });
       this.emit('line', `openvpn failed to start: ${redact(error.message)}`);
@@ -494,20 +516,28 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     // stage is a high-water mark.
     const push = PATTERNS.pushReply.exec(line);
     if (push?.[1]) {
-      this.reachStage('push');
-      this.details.pushedRoutes = push[1]
-        .split(',')
-        .map((entry) => entry.trim())
+      const entries = push[1].split(',').map((entry) => entry.trim());
+      const routes = entries
         .filter((entry) => entry.startsWith('route '))
         .filter((entry) => !(this.options.noDefaultRoute && isDefaultRoute(entry)));
-      this.details.pushedDnsServers = parsePushedDnsServers(push[1]);
+      const servers = parsePushedDnsServers(push[1]);
+
+      // A long reply arrives in parts; all but the last end in "push-continuation 2".
+      const { pushedRoutes, pushedDnsServers } = this.details;
+      this.details.pushedRoutes = this.pushContinues ? [...pushedRoutes, ...routes] : routes;
+      this.details.pushedDnsServers = this.pushContinues
+        ? [...new Set([...pushedDnsServers, ...servers])]
+        : servers;
+      this.pushContinues = entries.at(-1) === 'push-continuation 2';
+
+      this.reachStage(this.pushContinues ? 'auth' : 'push');
       return;
     }
 
     // ---- stage tracking ------------------------------------------------
     const tcp = PATTERNS.tcp.exec(line);
     if (tcp) {
-      this.details.gatewayAddress = tcp[1];
+      this.details.gatewayAddress = tcp[1] && isIPv4(tcp[1]) ? tcp[1] : undefined;
       this.reachStage('tcp');
     }
     const cipher = PATTERNS.tlsCipher.exec(line);
@@ -545,27 +575,35 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
       return;
     }
 
-    // Once per outage, not once per retry.
-    if (this.connected && !this.dropped && PATTERNS.restarting.test(line)) {
-      this.dropped = true;
-      this.emit('restarting');
+    if (PATTERNS.restarting.test(line)) {
+      this.pushContinues = false;
+      // Once per outage, not once per retry.
+      if (this.connected && !this.dropped) {
+        this.dropped = true;
+        this.emit('restarting');
+      }
     }
 
     const device = PATTERNS.device.exec(line);
-    if (device?.[1]) {
+    if (device?.[1] && isValidInterfaceName(device[1])) {
       this.details.linkGeneration += 1;
       this.details.interfaceName = device[1];
+      this.details.assignedAddress = undefined;
       this.reachStage('tun');
     }
 
-    const address = PATTERNS.address.exec(line);
-    if (address?.[1]) {
+    const [, family, address, prefix, iface] = PATTERNS.address.exec(line) ?? [];
+    if (
+      address &&
+      isIP(address) === Number(family) &&
+      Number(prefix) <= (family === '4' ? 32 : 128) &&
+      iface &&
+      isValidInterfaceName(iface)
+    ) {
       // Counted here as well: a kernel (DCO) device is announced in other words.
       this.details.linkGeneration += 1;
-      this.details.assignedAddress = address[1];
-      if (address[2] && !this.details.interfaceName) {
-        this.details.interfaceName = address[2];
-      }
+      this.details.assignedAddress = address;
+      this.details.interfaceName = iface;
     }
 
     if (PATTERNS.completed.test(line)) {
@@ -581,41 +619,67 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
   }
 
   /**
-   * Stop openvpn, escalating to SIGKILL if it will not go.
+   * Whether OpenVPN is gone, as far as can be known.
+   *
+   * Its own pid decides when we have it. The child's exit is only a stand-in:
+   * that is sudo, which can be killed and leave OpenVPN running.
+   */
+  get isGone(): boolean {
+    const openvpn = this.options.identity?.();
+    return openvpn ? !isProcessAlive(openvpn.pid, openvpn.startTime) : this.exited;
+  }
+
+  /**
+   * Stop openvpn: ask, then SIGTERM, then SIGKILL.
    *
    * Always resolves. A disconnect path that can throw would leave DNS and
-   * credentials behind, which is exactly the state we must never be in.
+   * credentials behind, which is exactly the state we must never be in. It can
+   * fail to stop it, though, so check `isGone` afterwards.
    */
   async stop(gracePeriodMs: number | undefined = 5_000): Promise<void> {
-    const child = this.process;
-    if (!child || this.exited) return;
+    if (!this.process || this.isGone) return;
 
-    await new Promise<void>((resolve) => {
-      let done = false;
-      const finish = (): void => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        resolve();
-      };
+    const deadline = Date.now() + gracePeriodMs;
+    if (this.options.requestStop?.() && (await this.goneBy(Date.now() + gracePeriodMs / 2))) {
+      return;
+    }
 
-      this.once('exit', finish);
+    this.signal('SIGTERM');
+    if (await this.goneBy(deadline)) return;
 
-      const timer = setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Already gone.
-        }
-        finish();
-      }, gracePeriodMs);
-      timer.unref?.();
+    this.signal('SIGKILL');
+    await this.goneBy(Date.now() + KILL_WAIT_MS);
+  }
 
+  private async goneBy(deadline: number): Promise<boolean> {
+    while (!this.isGone) {
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
+    }
+    return true;
+  }
+
+  /** Signal OpenVPN itself if we know which process it is, or else the child. */
+  private signal(signal: 'SIGTERM' | 'SIGKILL'): void {
+    const openvpn = this.options.identity?.();
+    if (openvpn && isProcessAlive(openvpn.pid, openvpn.startTime)) {
       try {
-        child.kill('SIGTERM');
+        // No sudo needed: OpenVPN runs as this user. See planNetworkOnly().
+        process.kill(openvpn.pid, signal);
+        return;
       } catch {
-        finish();
+        // Fall through to the child.
       }
-    });
+    }
+
+    // sudo passes SIGTERM on, but nothing can catch SIGKILL. It would take sudo
+    // away and leave OpenVPN running with nobody watching it.
+    if (signal === 'SIGKILL' && this.options.elevated) return;
+
+    try {
+      this.process?.kill(signal);
+    } catch {
+      // Already gone.
+    }
   }
 }

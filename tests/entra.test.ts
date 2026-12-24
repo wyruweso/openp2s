@@ -22,17 +22,23 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import type { AccountInfo, AuthenticationResult, Configuration } from '@azure/msal-node';
+import {
+  InteractionRequiredAuthError,
+  type AccountInfo,
+  type AuthenticationResult,
+  type Configuration,
+} from '@azure/msal-node';
 import { FileTokenCacheStore } from '../src/auth/cache/fileStore.ts';
 import { legacyCacheKey } from '../src/auth/cache/identity.ts';
 import {
   DEFAULT_FLOW,
   EntraAuthenticator,
   explainAuthFailure,
+  requiresSignIn,
   type InteractiveFlow,
   type MsalClient,
 } from '../src/auth/entra.ts';
-import { AuthError, AuthUnreachableError } from '../src/errors.ts';
+import { AuthError, AuthUnreachableError, SignInRequiredError } from '../src/errors.ts';
 import { GRAPH_SCOPE, groupCredential } from '../src/auth/groupToken.ts';
 import type { EntraAuthConfig } from '../src/profile/types.ts';
 import { syntheticLongJwt } from './helpers/syntheticToken.ts';
@@ -1033,5 +1039,221 @@ describe('group-aware authentication', () => {
     assert.equal(result.accessToken, groupCredential(TOKEN, 'graph-token'));
     assert.equal(msal.interactiveRequests.length, 1);
     assert.deepEqual(msal.silentRequests[0]?.scopes, [GRAPH_SCOPE]);
+  });
+});
+
+/** An MSAL error as the library raises it: a message, a name and a code. */
+function msalError(name: string, errorCode: string, message = `${errorCode}: details`): Error {
+  return Object.assign(new Error(message), { name, errorCode });
+}
+
+const NETWORK_DOWN = msalError('ClientAuthError', 'network_error', 'network_error: fetch failed');
+
+describe('unattended acquisition', () => {
+  function unattended(flow: InteractiveFlow = 'browser', client: MsalClient = msal) {
+    return new EntraAuthenticator({
+      auth: AUTH,
+      store,
+      flow,
+      nonInteractive: true,
+      clientFactory: () => client,
+      onDeviceCode: (prompt) =>
+        prompts.push({ userCode: prompt.userCode, verificationUri: prompt.verificationUri }),
+      onDebug: (message) => debug.push(message),
+      openBrowser: async (url) => {
+        msal.openedUrls.push(url);
+      },
+    });
+  }
+
+  function assertNoSignInStarted(): void {
+    assert.equal(msal.deviceCodeRequests.length, 0, 'no device code may be requested');
+    assert.equal(msal.interactiveRequests.length, 0, 'no browser sign-in may be started');
+    assert.deepEqual(msal.openedUrls, []);
+    assert.deepEqual(prompts, []);
+  }
+
+  async function failure(promise: Promise<unknown>): Promise<AuthError> {
+    try {
+      await promise;
+    } catch (error) {
+      assert.ok(error instanceof AuthError, `expected an AuthError, got ${String(error)}`);
+      return error;
+    }
+    assert.fail('expected the acquisition to fail');
+  }
+
+  it('still renews a cached session silently', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = authResult();
+
+    const outcome = await unattended().acquireToken();
+
+    assert.equal(outcome.accessToken, TOKEN);
+    assert.equal(outcome.fromCache, true);
+    assertNoSignInStarted();
+  });
+
+  it('asks for a person, with exit code 6, when nothing is cached', async () => {
+    msal.accounts = [];
+
+    const error = await failure(unattended().acquireToken());
+
+    assert.ok(error instanceof SignInRequiredError);
+    assert.equal(error.exitCode, 6);
+    assert.match(error.message, /no cached Entra session/);
+    assert.match(String(error.hint), /openp2s auth login <profile> --no-browser/);
+    assertNoSignInStarted();
+  });
+
+  it('names the device-code login for a device-code session', async () => {
+    msal.accounts = [];
+    const error = await failure(unattended('device-code').acquireToken());
+    assert.match(String(error.hint), /openp2s auth login <profile> --auth device-code/);
+  });
+
+  for (const [label, rejection] of [
+    [
+      "MSAL's InteractionRequiredAuthError",
+      new InteractionRequiredAuthError('interaction_required', 'corr', 'AADSTS50076: MFA required'),
+    ],
+    [
+      'an InteractionRequiredAuthError from another copy of MSAL',
+      msalError('InteractionRequiredAuthError', 'login_required'),
+    ],
+    ['an expired refresh token', msalError('ServerError', 'invalid_grant', 'AADSTS70043: expired')],
+    ['an empty cache', msalError('InteractionRequiredAuthError', 'no_tokens_found')],
+    ['missing consent', msalError('ServerError', 'consent_required')],
+  ] as const) {
+    it(`asks for a person on ${label}`, async () => {
+      msal.accounts = [ACCOUNT];
+      msal.silent = rejection;
+
+      const error = await failure(unattended().acquireToken());
+
+      assert.ok(error instanceof SignInRequiredError, `${label} needs a person`);
+      assert.equal(error.cause, rejection);
+      assertNoSignInStarted();
+    });
+  }
+
+  it('reports a network failure as a retryable AuthError, not a sign-in', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = NETWORK_DOWN;
+
+    const error = await failure(unattended().acquireToken());
+
+    assert.ok(!(error instanceof SignInRequiredError), 'a network failure may clear on its own');
+    assert.equal(error.exitCode, 3);
+    assert.match(error.message, /network_error/);
+    assertNoSignInStarted();
+  });
+
+  it('retries later when any cached account might still renew', async () => {
+    const second: AccountInfo = { ...ACCOUNT, homeAccountId: 'second', username: 'b@x.example' };
+    msal.accounts = [ACCOUNT, second];
+    const outcomes = [
+      msalError('InteractionRequiredAuthError', 'interaction_required'),
+      NETWORK_DOWN,
+    ];
+    const client: MsalClient = {
+      ...msal,
+      getTokenCache: () => msal.getTokenCache(),
+      acquireTokenByDeviceCode: (request) => msal.acquireTokenByDeviceCode(request),
+      acquireTokenInteractive: (request) => msal.acquireTokenInteractive(request),
+      acquireTokenSilent: () => Promise.reject(outcomes.shift() ?? new Error('unexpected')),
+    };
+
+    const error = await failure(unattended('browser', client).acquireToken());
+    assert.ok(!(error instanceof SignInRequiredError));
+  });
+
+  it('treats an unreadable cache as retryable, not as no session', async () => {
+    const client: MsalClient = {
+      ...msal,
+      getTokenCache: () => ({
+        getAllAccounts: () => Promise.reject(new Error('systemd-creds exited with code 1')),
+      }),
+      acquireTokenByDeviceCode: (request) => msal.acquireTokenByDeviceCode(request),
+      acquireTokenInteractive: (request) => msal.acquireTokenInteractive(request),
+      acquireTokenSilent: (request) => msal.acquireTokenSilent(request),
+    };
+
+    const error = await failure(unattended('browser', client).acquireToken());
+
+    assert.ok(!(error instanceof SignInRequiredError));
+    assert.match(error.message, /systemd-creds exited with code 1/);
+    assertNoSignInStarted();
+  });
+
+  it('refuses a forced sign-in', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = authResult();
+
+    const error = await failure(unattended().acquireToken(true));
+
+    assert.ok(error instanceof SignInRequiredError);
+    assertNoSignInStarted();
+  });
+
+  it('keeps a token out of the error', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = msalError('ServerError', 'invalid_grant', `invalid_grant: ${TOKEN}`);
+
+    const error = await failure(unattended().acquireToken());
+
+    assert.ok(!error.message.includes(TOKEN));
+  });
+
+  it('leaves an interactive authenticator signing in as before', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = msalError('InteractionRequiredAuthError', 'interaction_required');
+    msal.deviceCode = authResult();
+
+    const outcome = await authenticator().acquireToken();
+
+    assert.equal(outcome.fromCache, false);
+    assert.equal(msal.deviceCodeRequests.length, 1);
+  });
+});
+
+describe('a reconnect that needs a person', () => {
+  const SESSION = { homeAccountId: ACCOUNT.homeAccountId };
+
+  it('requires a sign-in when the cached account was removed', async () => {
+    msal.accounts = [];
+    await assert.rejects(authenticator().acquireTokenSilently(SESSION), SignInRequiredError);
+  });
+
+  it('raises SignInRequiredError when the session cannot renew without one', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = new InteractionRequiredAuthError('interaction_required', 'corr');
+
+    await assert.rejects(authenticator().acquireTokenSilently(SESSION), SignInRequiredError);
+  });
+
+  it('keeps a network failure retryable', async () => {
+    msal.accounts = [ACCOUNT];
+    msal.silent = NETWORK_DOWN;
+
+    await assert.rejects(authenticator().acquireTokenSilently(SESSION), (error: unknown) => {
+      assert.ok(error instanceof AuthError);
+      assert.ok(!(error instanceof SignInRequiredError));
+      return true;
+    });
+  });
+});
+
+describe('requiresSignIn', () => {
+  it('does not mistake an unrelated failure for one that needs a person', () => {
+    for (const error of [
+      NETWORK_DOWN,
+      msalError('ServerError', 'temporarily_unavailable'),
+      new Error('interaction_required'),
+      'interaction_required',
+      undefined,
+    ]) {
+      assert.equal(requiresSignIn(error), false, String(error));
+    }
   });
 });

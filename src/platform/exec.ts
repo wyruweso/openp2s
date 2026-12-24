@@ -30,6 +30,14 @@ export interface RunOptions {
   readonly env?: Readonly<Record<string, string>>;
   /** Reject on a non-zero exit code. Exit codes only - never a timeout. */
   readonly check?: boolean;
+  /**
+   * Written to the child's stdin, which is then closed.
+   *
+   * The way to hand a command a secret: argv is world-readable through /proc,
+   * and the environment is inherited by everything the child starts. Without
+   * it stdin is not opened at all, so nothing can block waiting on a terminal.
+   */
+  readonly input?: string;
 }
 
 export interface CommandRunner {
@@ -70,12 +78,17 @@ export class SystemCommandRunner implements CommandRunner {
     }
 
     return await new Promise<CommandResult>((resolve, reject) => {
-      const child = spawn(command, [...args], {
+      const spawnOptions = {
         // Explicitly false. This is the single most important line in the file.
         shell: false,
-        stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, ...options.env },
-      });
+      } as const;
+      // Two calls rather than one computed stdio: Node's typings only know the
+      // stream types for a literal tuple.
+      const child =
+        options.input === undefined
+          ? spawn(command, [...args], { ...spawnOptions, stdio: ['ignore', 'pipe', 'pipe'] })
+          : spawn(command, [...args], { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] });
 
       let stdout = '';
       let stderr = '';
@@ -89,6 +102,13 @@ export class SystemCommandRunner implements CommandRunner {
         }
       }, timeoutMs);
       timer.unref?.();
+
+      if (options.input !== undefined && child.stdin) {
+        // A child that exits without reading closes the pipe under us. That is
+        // its exit status to report, not an unhandled EPIPE to crash on.
+        child.stdin.on('error', () => undefined);
+        child.stdin.end(options.input, 'utf8');
+      }
 
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');

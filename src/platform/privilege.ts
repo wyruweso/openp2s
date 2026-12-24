@@ -31,6 +31,8 @@ export interface ElevatorOptions {
   readonly gid?: number;
   /** Path or name of the escalation helper. */
   readonly sudoPath?: string;
+  /** Have sudo ask through SUDO_ASKPASS rather than the terminal. */
+  readonly askpass?: boolean;
   /**
    * Never escalate. Does **not** drop privileges already held, so probe mode
    * does not rely on it - its guarantee is in the generated config.
@@ -45,6 +47,7 @@ export class Elevator {
   private readonly uid: number;
   private readonly gid: number;
   private readonly sudoPath: string;
+  private readonly sudoOptions: readonly string[];
   private readonly searchPath: string;
   private readonly disabled: boolean;
 
@@ -54,6 +57,7 @@ export class Elevator {
     this.uid = options.uid ?? (typeof process.getuid === 'function' ? process.getuid() : 0);
     this.gid = options.gid ?? (typeof process.getgid === 'function' ? process.getgid() : 0);
     this.sudoPath = options.sudoPath ?? 'sudo';
+    this.sudoOptions = options.askpass ? ['-A'] : [];
     this.searchPath = options.path ?? process.env['PATH'] ?? '/usr/sbin:/usr/bin:/sbin:/bin';
   }
 
@@ -104,7 +108,7 @@ export class Elevator {
       command: this.sudoPath,
       // `--` stops sudo parsing anything after it as its own option, so a
       // hostname that happens to start with a dash cannot become a flag.
-      args: ['--', resolved, ...args],
+      args: [...this.sudoOptions, '--', resolved, ...args],
       elevated: true,
     };
   }
@@ -128,6 +132,7 @@ export class Elevator {
     return {
       command: this.sudoPath,
       args: [
+        ...this.sudoOptions,
         '--',
         this.resolveExecutable('setpriv'),
         `--reuid=${this.uid}`,
