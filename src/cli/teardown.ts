@@ -32,9 +32,12 @@ import { isProcessAlive } from '../platform/lock.ts';
 /** Everything a teardown may need to undo. */
 export interface TeardownTargets {
   readonly openvpnPid?: number | undefined;
+  readonly pidIsSudo?: boolean | undefined;
   /** Carried through every liveness check, so a recycled pid is not signalled. */
   readonly openvpnStartTime?: number | undefined;
   readonly interfaceName?: string | undefined;
+  /** Tells that interface from a later one of the same name. */
+  readonly interfaceIndex?: number | undefined;
   /** Whether DNS was actually configured, and so needs reverting. */
   readonly dnsConfigured?: boolean;
   /** Files and sockets to remove. Missing ones are not a problem. */
@@ -59,7 +62,8 @@ export interface TeardownOptions {
 export interface TeardownResult {
   /** True when no OpenVPN was running, or it is now confirmed gone. */
   readonly tunnelStopped: boolean;
-  readonly dnsReverted: boolean;
+  /** The VPN's DNS is no longer applied: reverted, or gone with its interface. */
+  readonly dnsCleared: boolean;
   /** Artifacts that could not be removed and are still on disk. */
   readonly residue: string[];
   readonly problems: string[];
@@ -76,6 +80,7 @@ async function stopProcess(
   startTime: number | undefined,
   graceMs: number,
   signal: TeardownOptions['signal'],
+  pidIsSudo: boolean | undefined,
 ): Promise<boolean> {
   // A process that is already gone is stopped, whether or not we were given a
   // way to signal it.
@@ -101,6 +106,9 @@ async function stopProcess(
   // Without a start time we cannot tell our process from one that inherited
   // its pid. SIGTERM to a stranger is survivable; SIGKILL is not.
   if (startTime === undefined) return false;
+
+  // Killing the wrapper would leave the tunnel running and erase its recovery record.
+  if (pidIsSudo) return false;
 
   try {
     await signal(pid, 'SIGKILL');
@@ -137,6 +145,7 @@ export async function teardownConnection(
             targets.openvpnStartTime,
             options.graceMs ?? DEFAULT_GRACE_MS,
             options.signal,
+            targets.pidIsSudo,
           );
     } catch (error) {
       tunnelStopped = false;
@@ -154,7 +163,7 @@ export async function teardownConnection(
   }
 
   // ---- 2. revert DNS, only once the tunnel is confirmed gone -------------
-  let dnsReverted = false;
+  let dnsCleared = false;
   if (targets.dnsConfigured && !targets.interfaceName) {
     // Reported rather than ignored: DNS was applied to a link whose name we no
     // longer have, so it cannot be reverted here and the operator has to.
@@ -172,9 +181,13 @@ export async function teardownConnection(
       );
     } else {
       try {
-        await options.dns.revert(targets.interfaceName);
-        dnsReverted = true;
-        options.onProgress?.(`Reverted DNS on ${targets.interfaceName}`);
+        const reverted = await options.dns.revert(targets.interfaceName, targets.interfaceIndex);
+        dnsCleared = true;
+        options.onProgress?.(
+          reverted
+            ? `Reverted DNS on ${targets.interfaceName}`
+            : `The VPN's DNS settings went with its interface`,
+        );
       } catch (error) {
         note(`could not revert DNS on ${targets.interfaceName}: ${describeError(error)}`);
       }
@@ -204,13 +217,13 @@ export async function teardownConnection(
     );
   }
 
-  // Anything configured and not reverted is outstanding, interface known or
+  // Anything configured and not cleared is outstanding, interface known or
   // not - otherwise DNS stays installed under a "complete" teardown.
-  const dnsOutstanding = Boolean(targets.dnsConfigured) && !dnsReverted;
+  const dnsOutstanding = Boolean(targets.dnsConfigured) && !dnsCleared;
 
   return {
     tunnelStopped,
-    dnsReverted,
+    dnsCleared,
     residue,
     problems,
     complete: tunnelStopped && !dnsOutstanding && residue.length === 0,

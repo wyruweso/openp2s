@@ -120,7 +120,7 @@ function project(record: SessionRecord, state: ConnectionState): StatusResult {
           commit: record.openvpn.commit ?? null,
           patchStack: record.openvpn.patchStack ?? null,
           binarySha256: record.openvpn.binarySha256 ?? null,
-          userPassLen: record.openvpn.userPassLen,
+          userPassLen: record.openvpn.userPassLen ?? null,
           azureCompatAvailable: record.openvpn.azureCompatAvailable,
         }
       : null,

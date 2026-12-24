@@ -50,8 +50,13 @@ export interface DnsConfigurator {
     options?: DnsConfigureOptions,
   ): Promise<void>;
 
-  /** Undo everything configure() did for this interface. */
-  revert(interfaceName: string): Promise<void>;
+  /**
+   * Undo everything configure() did for this interface, given its index then.
+   *
+   * False when that interface has gone, and its settings with it: the name may
+   * already be another VPN's. Rejects when the settings could not be removed.
+   */
+  revert(interfaceName: string, index?: number): Promise<boolean>;
 }
 
 /**
