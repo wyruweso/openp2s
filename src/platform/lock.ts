@@ -20,6 +20,7 @@ export interface LockHolder {
   /** From /proc; undefined if unreadable. Reported, never trusted. */
   readonly startTime: number | undefined;
   readonly acquiredAt: string;
+  readonly profilePath?: string;
 }
 
 /**
@@ -126,6 +127,9 @@ export class ConnectionLock {
         pid,
         startTime: Number.isFinite(startTime) ? startTime : undefined,
         acquiredAt: typeof record['acquiredAt'] === 'string' ? record['acquiredAt'] : 'unknown',
+        ...(typeof record['profilePath'] === 'string'
+          ? { profilePath: record['profilePath'] }
+          : {}),
       };
     } catch {
       return undefined;
@@ -138,7 +142,7 @@ export class ConnectionLock {
    * Async by necessity - `listen()` reports EADDRINUSE as an event, so a
    * synchronous wrapper would return "acquired" before the conflict is known.
    */
-  async acquire(): Promise<LockAcquisition> {
+  async acquire(profilePath?: string): Promise<LockAcquisition> {
     if (this.server) return { acquired: true };
 
     const server = createServer();
@@ -162,7 +166,7 @@ export class ConnectionLock {
     // Later errors are not fatal: the name is held for the process's lifetime.
     server.on('error', () => undefined);
     this.server = server;
-    this.writeHolderFile();
+    this.writeHolderFile(profilePath);
     return { acquired: true };
   }
 
@@ -176,11 +180,12 @@ export class ConnectionLock {
   }
 
   /** Best-effort: the lock does not depend on this file. */
-  private writeHolderFile(): void {
+  private writeHolderFile(profilePath: string | undefined): void {
     const holder: LockHolder = {
       pid: process.pid,
       startTime: processStartTime(process.pid),
       acquiredAt: new Date().toISOString(),
+      ...(profilePath !== undefined ? { profilePath } : {}),
     };
     try {
       writeFileSync(this.path, `${JSON.stringify(holder, null, 2)}\n`, { mode: 0o600 });

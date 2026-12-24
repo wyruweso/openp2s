@@ -204,6 +204,7 @@ function build(options: BuildOptions = {}): {
 
   const connection = new Connection({
     profile: options.profile ?? profile,
+    profilePath: '/home/user/work.xml',
     paths,
     binary:
       'binaryVersion' in options ? { ...BINARY, upstreamVersion: options.binaryVersion } : BINARY,
@@ -962,6 +963,8 @@ describe('lifecycle: cleanup on failure', () => {
     void connection.cleanup();
     await connection.disconnect();
     assert.equal(connection.hasResidue, true, 'the verdict must be in by now');
+    const recovery = await new SessionStore(paths.sessionFile).read();
+    assert.equal(recovery?.profilePath, '/home/user/work.xml');
   });
 
   it('does not let the gateway announce a tunnel through PUSH_REPLY', async () => {

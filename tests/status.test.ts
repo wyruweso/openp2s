@@ -80,6 +80,28 @@ describe('status states', () => {
     assert.equal(code, 1);
   });
 
+  it('reports connecting while a connect has the lock but no tunnel yet', () => {
+    const lock = (startTime: number | undefined): void =>
+      writeFileSync(
+        join(runtimeDir, 'openp2s/connect.lock'),
+        JSON.stringify({ pid: process.pid, startTime, profilePath: '/home/user/vpn.xml' }),
+      );
+    const state = (): { code: number; result: Record<string, unknown> } => {
+      const { code, stdout } = status(['--json']);
+      return { code, result: JSON.parse(stdout) as Record<string, unknown> };
+    };
+
+    lock(processStartTime(process.pid));
+    const { code, result } = state();
+    assert.equal(result['state'], 'connecting');
+    assert.equal(result['connected'], false);
+    assert.equal(result['profilePath'], '/home/user/vpn.xml');
+    assert.equal(code, 1);
+
+    lock(1);
+    assert.equal(state().result['state'], 'disconnected', 'a recycled pid is not a connect');
+  });
+
   it('reports connected when the process is alive and its interface exists', () => {
     // `lo` always exists, which is what makes this assertable without root.
     writeSession({ interfaceName: 'lo' });
@@ -185,6 +207,7 @@ describe('the --json contract', () => {
       'interface',
       'openvpn',
       'profile',
+      'profilePath',
       'pushedRoutes',
       'state',
       'uptimeSeconds',

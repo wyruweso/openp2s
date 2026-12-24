@@ -25,7 +25,7 @@
  */
 
 import { interfaceExists } from '../../network/dns.ts';
-import { isProcessAlive } from '../../platform/session.ts';
+import { ConnectionLock, isProcessAlive, type LockHolder } from '../../platform/lock.ts';
 import type { SessionRecord } from '../../platform/session.ts';
 import { createContext, type GlobalOptions } from '../context.ts';
 
@@ -36,19 +36,23 @@ export interface StatusOptions extends GlobalOptions {
 /**
  * What the tunnel is doing.
  *
+ * - `connecting`     a `connect` is signing in or waiting for the gateway
  * - `connected`      process alive, interface present, no disconnect pending
  * - `disconnecting`  a disconnect was requested; the process has not exited yet
  * - `reconnecting`   process alive but the tunnel has dropped
  * - `stale`          a record remains for a process that is no longer running
  * - `disconnected`   no record at all
  */
-type ConnectionState = 'connected' | 'disconnecting' | 'reconnecting' | 'stale' | 'disconnected';
+type ConnectionState =
+  'connecting' | 'connected' | 'disconnecting' | 'reconnecting' | 'stale' | 'disconnected';
 
 /** The stable shape of `openp2s status --json`. */
 interface StatusResult {
   readonly connected: boolean;
   readonly state: ConnectionState;
   readonly profile: string | null;
+  /** Absolute. Null for a session written before it was recorded. */
+  readonly profilePath: string | null;
   readonly gateway: string | null;
   readonly interface: string | null;
   readonly address: string | null;
@@ -104,6 +108,7 @@ function project(record: SessionRecord, state: ConnectionState): StatusResult {
     connected: state === 'connected',
     state,
     profile: record.profileName,
+    profilePath: record.profilePath ?? null,
     gateway: record.gateway,
     interface: record.interfaceName ?? null,
     address: record.assignedAddress ?? null,
@@ -131,6 +136,7 @@ const DISCONNECTED: StatusResult = {
   connected: false,
   state: 'disconnected',
   profile: null,
+  profilePath: null,
   gateway: null,
   interface: null,
   address: null,
@@ -144,12 +150,24 @@ const DISCONNECTED: StatusResult = {
   openvpn: null,
 };
 
+/** With no session record yet, only the lock says that a `connect` is running. */
+function withoutRecord(holder: LockHolder | undefined): StatusResult {
+  // Without a start time the pid could be anyone's by now.
+  const connecting =
+    holder?.startTime !== undefined && isProcessAlive(holder.pid, holder.startTime);
+  return connecting
+    ? { ...DISCONNECTED, state: 'connecting', profilePath: holder.profilePath ?? null }
+    : DISCONNECTED;
+}
+
 export async function statusCommand(options: StatusOptions = {}): Promise<number> {
   const context = createContext(options);
   const { ui } = context;
 
   const record = await context.session.read();
-  const result = record ? project(record, deriveState(record)) : DISCONNECTED;
+  const result = record
+    ? project(record, deriveState(record))
+    : withoutRecord(new ConnectionLock(context.paths.lockFile).read());
 
   if (options.json) {
     // stdout carries exactly one JSON document; everything else is stderr.
@@ -160,6 +178,12 @@ export async function statusCommand(options: StatusOptions = {}): Promise<number
   switch (result.state) {
     case 'disconnected':
       ui.line('Not connected.');
+      return 1;
+
+    case 'connecting':
+      ui.heading('Connecting');
+      ui.line();
+      ui.line('Signing in, or waiting for the gateway. Not connected yet.');
       return 1;
 
     case 'stale':

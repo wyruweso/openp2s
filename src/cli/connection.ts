@@ -79,6 +79,8 @@ export interface ConnectionEvents {
 
 export interface ConnectionOptions {
   readonly profile: AzureVpnProfile;
+  /** Where it was read from, for the session record. */
+  readonly profilePath?: string;
   readonly paths: OpenP2SPaths;
   readonly binary: OpenVpnBinary;
   readonly caPath: string;
@@ -338,6 +340,7 @@ export class Connection {
       pushedRoutes: details.pushedRoutes,
       includeRoutes: profile.includeRoutes.map((route) => route.cidr),
       account: outcome.account,
+      profilePath: this.options.profilePath,
       connectedAt: new Date().toISOString(),
       openvpn: {
         path: this.options.binary.path,
@@ -684,6 +687,7 @@ export class Connection {
       const record: SessionRecord = {
         version: 1,
         profileName: existing?.profileName ?? profile.name,
+        profilePath: existing?.profilePath ?? this.options.profilePath,
         gateway: existing?.gateway ?? profile.gateway,
         ...(result.tunnelStopped ? { openvpnPid: undefined } : this.processFields()),
         ownerPid: process.pid,
