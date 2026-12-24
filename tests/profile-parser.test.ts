@@ -298,6 +298,19 @@ describe('AzureProfileParser: rejects bad input', () => {
     rejects(xml, /exceeds the maximum for IPv4/);
   });
 
+  it('rejects ambiguous masks and IPv4 masks on IPv6 routes', () => {
+    for (const [address, mask] of [
+      ['10.0.0.0', '255.255.000.0'],
+      ['2001:db8::', '255.255.0.0'],
+    ]) {
+      const xml = buildXml().replace(
+        '</AzVpnProfile>',
+        `<clientconfig><includeroutes><route><destination>${address}</destination><mask>${mask}</mask></route></includeroutes></clientconfig></AzVpnProfile>`,
+      );
+      rejects(xml, /netmask/);
+    }
+  });
+
   it('rejects a non-contiguous netmask', () => {
     const xml = buildXml().replace(
       '</AzVpnProfile>',

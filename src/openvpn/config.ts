@@ -14,6 +14,7 @@
  *   - any TLS key logging directive.
  */
 
+import { BlockList } from 'node:net';
 import { azureCompatDirectives } from './azureCompat.ts';
 import { OpenP2SError } from '../errors.ts';
 import { toOpenVpnStaticKey } from '../profile/serversecret.ts';
@@ -125,6 +126,9 @@ export function isDefaultRoute(pushedOption: string): boolean {
   );
 }
 
+const globalUnicast = new BlockList();
+globalUnicast.addSubnet('2000::', 3, 'ipv6');
+
 /** The profile without included routes so wide that they mean all traffic. */
 export function withoutDefaultRoutes(profile: AzureVpnProfile): AzureVpnProfile {
   return {
@@ -132,7 +136,7 @@ export function withoutDefaultRoutes(profile: AzureVpnProfile): AzureVpnProfile 
     includeRoutes: profile.includeRoutes.filter(
       ({ family, prefixLength, address }) =>
         prefixLength > 1 &&
-        !(family === 6 && prefixLength === 3 && /^[23][\da-f]{3}:/i.test(address)),
+        !(family === 6 && prefixLength === 3 && globalUnicast.check(address, 'ipv6')),
     ),
   };
 }

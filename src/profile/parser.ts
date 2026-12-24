@@ -33,6 +33,7 @@ import { ProfileError } from '../errors.ts';
 import { validateServerSecret } from './serversecret.ts';
 import { routeFromPrefix, type AzureVpnProfile, type AzureVpnRoute } from './types.ts';
 import {
+  isIPv4,
   validateApplicationId,
   validateAudience,
   validateCertificateThumbprint,
@@ -146,16 +147,12 @@ function requireText(value: string | undefined, element: string): string {
 
 /** Convert a dotted netmask such as 255.255.0.0 to a prefix length. */
 function netmaskToPrefixLength(mask: string): number {
-  const octets = mask.split('.');
-  if (octets.length !== 4) {
+  if (!isIPv4(mask)) {
     throw new ProfileError(`<mask> is not a valid netmask: ${mask}`);
   }
 
   let bits = '';
-  for (const octet of octets) {
-    if (!/^[0-9]{1,3}$/.test(octet) || Number(octet) > 255) {
-      throw new ProfileError(`<mask> is not a valid netmask: ${mask}`);
-    }
+  for (const octet of mask.split('.')) {
     bits += Number(octet).toString(2).padStart(8, '0');
   }
 
@@ -205,6 +202,9 @@ function parseRoutes(
     } else if (/^[0-9]{1,3}$/.test(mask)) {
       push(`${destination}/${mask}`, 'route');
     } else {
+      if (!isIPv4(destination)) {
+        throw new ProfileError('a dotted netmask requires an IPv4 destination');
+      }
       push(`${destination}/${netmaskToPrefixLength(mask)}`, 'route');
     }
   }
