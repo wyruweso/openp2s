@@ -147,14 +147,57 @@ describe('SystemdResolvedConfigurator.configure', () => {
     assert.deepEqual(runner.calls, []);
   });
 
-  it('escalates through sudo when not running as root', async () => {
+  it('tries as the user first, so a polkit rule can spare a reconnect the password', async () => {
     const runner = new RecordingCommandRunner();
     await makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], []);
 
     assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password default-route tun0 no`,
+      `${RESOLVECTL} --no-ask-password dns tun0 10.0.0.1`,
+    ]);
+  });
+
+  it('escalates through sudo when the direct call is refused', async () => {
+    // Also what happens on systemd before 256, which rejects --no-ask-password.
+    const runner = new RecordingCommandRunner((command) => ({
+      code: command === 'sudo' ? 0 : 1,
+      stdout: '',
+      stderr: '',
+    }));
+    await makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], []);
+
+    assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password default-route tun0 no`,
       `sudo -- ${RESOLVECTL} default-route tun0 no`,
+      `${RESOLVECTL} --no-ask-password dns tun0 10.0.0.1`,
       `sudo -- ${RESOLVECTL} dns tun0 10.0.0.1`,
     ]);
+  });
+
+  it('never lets the direct attempt open a password prompt', async () => {
+    // Without --no-ask-password a desktop polkit agent shows a dialog for every
+    // call, before sudo is even tried.
+    const runner = new RecordingCommandRunner();
+    await makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], ['contoso.example']);
+
+    for (const call of runner.calls.filter((candidate) => candidate.command !== 'sudo')) {
+      assert.equal(call.args[0], '--no-ask-password');
+    }
+  });
+
+  it('reports failure when neither route works', async () => {
+    const runner = new RecordingCommandRunner(() => ({ code: 1, stdout: '', stderr: '' }));
+    await assert.rejects(
+      () => makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], []),
+      NetworkError,
+    );
+    assert.ok(!runner.commandLines.some((line) => line.includes(' dns ')));
+  });
+
+  it('makes no direct attempt as root', async () => {
+    const runner = new RecordingCommandRunner();
+    await makeConfigurator(runner).configure('tun0', ['10.0.0.1'], []);
+    assert.ok(!runner.commandLines.some((line) => line.includes('--no-ask-password')));
   });
 
   it('passes each value as its own argv entry, never a shell string', async () => {
@@ -243,8 +286,10 @@ describe('SystemdResolvedConfigurator.revert', () => {
       stderr: '',
     }));
     assert.equal(await makeConfigurator(runner, 1000).revert('tun0', 7), true);
-    assert.equal(runner.commandLines.at(-1), `sudo -- ${RESOLVECTL} revert 7`);
-    for (const call of runner.calls) assert.deepEqual(call.args.slice(-2), ['revert', '7']);
+    assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password revert 7`,
+      `sudo -- ${RESOLVECTL} revert 7`,
+    ]);
   });
 
   it('reverts by name when the session recorded no index', async () => {
@@ -261,6 +306,24 @@ describe('SystemdResolvedConfigurator.revert', () => {
     });
     const dns = makeConfigurator(runner, 0, () => index);
     assert.equal(await dns.revert('tun0', 7), false);
+  });
+
+  it('reverts as the user first, then through sudo', async () => {
+    const runner = new RecordingCommandRunner((command) => ({
+      code: command === 'sudo' ? 0 : 1,
+      stdout: '',
+      stderr: '',
+    }));
+    await makeConfigurator(runner, 1000).revert('tun0');
+    assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password revert tun0`,
+      `sudo -- ${RESOLVECTL} revert tun0`,
+    ]);
+  });
+
+  it('reports a missing resolvectl to teardown', async () => {
+    const runner = new RecordingCommandRunner(() => new Error('resolvectl is gone'));
+    await assert.rejects(() => makeConfigurator(runner).revert('tun0'), NetworkError);
   });
 });
 
