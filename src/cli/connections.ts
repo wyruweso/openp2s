@@ -1,5 +1,6 @@
 /** Looking at every connection of this user, the unnamed one and those with a --name. */
 
+import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { describeError } from '../errors.ts';
 import { ConnectionLock, isProcessAlive } from '../platform/lock.ts';
 import { connectionNames, namedPaths, resolvePaths } from '../platform/paths.ts';
@@ -32,15 +33,27 @@ export async function knownConnections(ui: Ui): Promise<KnownConnection[]> {
 }
 
 /** "10.0.0.0/8" from "route 10.0.0.0 255.0.0.0", so both kinds of route compare. */
-function toCidr(pushed: string): string {
-  const [, network = '', mask = '255.255.255.255'] = pushed.split(/\s+/);
-  const ones = mask.split('.').flatMap((octet) => [...Number(octet).toString(2)]);
-  return `${network}/${ones.filter((bit) => bit === '1').length}`;
+function pushedCidr(pushed: string): string[] {
+  const [option, network = '', mask = '255.255.255.255'] = pushed.split(/\s+/);
+  if (option !== 'route' || !isIPv4(network) || !isIPv4(mask)) return [];
+  const bits = mask
+    .split('.')
+    .map((octet) => Number(octet).toString(2).padStart(8, '0'))
+    .join('');
+  // A discontinuous mask has no CIDR equivalent.
+  if (bits.includes('01')) return [];
+  return [`${network}/${bits.replace(/0+$/, '').length}`];
+}
+
+function profileCidr(cidr: string): string {
+  const [address, prefix] = cidr.split('/');
+  if (!address || !prefix || !isIPv6(address) || address.includes('%')) return cidr;
+  return `${new SocketAddress({ address, family: 'ipv6' }).address}/${prefix}`;
 }
 
 const routesOf = (record: SessionRecord): string[] => [
-  ...record.pushedRoutes.map(toCidr),
-  ...record.includeRoutes,
+  ...record.pushedRoutes.flatMap(pushedCidr),
+  ...record.includeRoutes.map(profileCidr),
 ];
 
 /** What this connection and another live one both claim, as warnings. */

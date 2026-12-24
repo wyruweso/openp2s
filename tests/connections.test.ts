@@ -49,6 +49,19 @@ describe('overlaps', () => {
     assert.match(warnings[1] ?? '', /corp\.example/);
   });
 
+  it('compares IPv6 routes by address', () => {
+    const local = record({ includeRoutes: ['FD00:0:0:0:0:0:0:0/64'] });
+    const other = known('work', { includeRoutes: ['fd00::/64'] });
+    assert.match(overlaps(local, 'client', [other])[0] ?? '', /fd00::\/64/);
+  });
+
+  it('does not turn invalid netmasks into matching prefixes', () => {
+    const other = known('work', {
+      pushedRoutes: ['route 10.0.0.0 0.255.0.0', 'route 10.0.0.0 255', 'route 10.0.0.0 255.0.0.00'],
+    });
+    assert.deepEqual(overlaps(mine, 'client', [other]), []);
+  });
+
   it('says nothing about itself, a dead connection or a different network', () => {
     const others = [
       known('client', { pushedRoutes: mine.pushedRoutes }),
