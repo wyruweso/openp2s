@@ -20,6 +20,7 @@ import type { AuthOutcome, SessionCredential, TokenSource } from '../src/auth/en
 import { AuthError, AuthUnreachableError, NetworkError, TunnelError } from '../src/errors.ts';
 import type { DnsConfigurator } from '../src/network/dns.ts';
 import type { OpenVpnBinary } from '../src/openvpn/binary.ts';
+import { OpenVpnProcess } from '../src/openvpn/process.ts';
 import { AzureProfileParser } from '../src/profile/parser.ts';
 import { routeFromPrefix, type AzureVpnProfile } from '../src/profile/types.ts';
 import type { OpenP2SPaths, UserIdentity } from '../src/platform/paths.ts';
@@ -30,7 +31,7 @@ import {
   SessionStore,
   type SessionRecord,
 } from '../src/platform/session.ts';
-import { Connection } from '../src/cli/connection.ts';
+import { Connection, type ConnectionOptions } from '../src/cli/connection.ts';
 import {
   AUTH_FAILED_LOG,
   FakeSpawner,
@@ -160,9 +161,9 @@ interface BuildOptions {
   readonly azureCompat?: boolean;
   /** Force the 0600 credentials file instead of the management socket. */
   readonly useCredentialsFile?: boolean;
-  readonly binaryVersion?: string;
+  readonly binaryVersion?: string | undefined;
   /** What the build reports as its USER_PASS_LEN, as BUILDINFO would. */
-  readonly credentialLimits?: { readonly userPassLen: number };
+  readonly credentialLimits?: ConnectionOptions['credentialLimits'];
   /** Overrides the token the fake authenticator returns. */
   readonly accessToken?: string;
   readonly verifyName?: string;
@@ -186,7 +187,8 @@ function build(options: BuildOptions = {}): {
   const connection = new Connection({
     profile: options.profile ?? profile,
     paths,
-    binary: options.binaryVersion ? { ...BINARY, upstreamVersion: options.binaryVersion } : BINARY,
+    binary:
+      'binaryVersion' in options ? { ...BINARY, upstreamVersion: options.binaryVersion } : BINARY,
     caPath: '/etc/ssl/certs/DigiCert_Global_Root_G2.pem',
     authenticator:
       options.auth ??
@@ -650,6 +652,31 @@ describe('lifecycle: the token has to fit', () => {
     await patched.connection.connect();
     assert.deepEqual(patched.warnings, [], 'no warning is warranted at 200 of 4095 bytes');
     await patched.connection.disconnect();
+  });
+});
+
+describe('lifecycle: an OpenVPN nothing is known about', () => {
+  // What --allow-unsupported-openvpn leads to: no BUILDINFO, so no version and
+  // no USER_PASS_LEN.
+  const UNKNOWN = { binaryVersion: undefined, credentialLimits: 'unknown' } as const;
+
+  it('connects, warning that the token may be truncated', async () => {
+    const { connection, spawner, warnings } = build({ ...UNKNOWN, accessToken: 'x'.repeat(2300) });
+    await connection.connect();
+    await connection.disconnect();
+
+    assert.equal(spawner.spawnCount, 1);
+    const warning = warnings.find((message) => /2300 bytes/.test(message));
+    assert.match(warning ?? '', /longest credential this OpenVPN accepts is unknown/);
+    assert.match(warning ?? '', /cut short/);
+  });
+
+  it('does not claim to know its version', async () => {
+    const { connection, warnings } = build(UNKNOWN);
+    await connection.connect();
+    await connection.disconnect();
+    assert.ok(!warnings.some((message) => /predates/.test(message)), JSON.stringify(warnings));
+    assert.ok(warnings.some((message) => /version is unknown/.test(message)));
   });
 });
 
@@ -1402,6 +1429,91 @@ describe('a tunnel that drops and comes back', () => {
     await connection.connect();
     assert.equal(warnings.filter((warning) => /tunnel dropped/.test(warning)).length, 0);
     await connection.disconnect();
+  });
+});
+
+describe('OpenVPN log parsing', () => {
+  const push = (options: string): string =>
+    `PUSH: Received control message: 'PUSH_REPLY,${options}'`;
+  const FIRST = push('dhcp-option DNS 10.0.0.4,route 10.1.0.0 255.255.0.0,push-continuation 2');
+  const LAST = push('route 10.2.0.0 255.255.0.0,ifconfig 172.16.0.2 255.0.0.0,push-continuation 1');
+
+  function started(): { spawner: FakeSpawner; tunnel: OpenVpnProcess } {
+    const spawner = new FakeSpawner();
+    const tunnel = new OpenVpnProcess({ command: 'openvpn', args: [], spawner });
+    tunnel.start();
+    return { spawner, tunnel };
+  }
+
+  it('rejects malformed addresses and mismatched families', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([
+      'TCP connection established with [AF_INET]999.0.0.1:443',
+      'net_addr_v4_add: 10.0.0.256/24 dev tun0',
+      'net_addr_v4_add: 10.0.0.1/33 dev tun0',
+      'net_addr_v4_add: fd00::1/24 dev tun0',
+      'net_addr_v6_add: 10.0.0.1/24 dev tun0',
+      'net_addr_v6_add: fd00:::1/64 dev tun0',
+      'net_addr_v6_add: fd00::1/129 dev tun0',
+      'net_addr_v6_add: fd00::1/64 dev tun0/other',
+      push('echo net_addr_v4_add: 10.0.0.1/24 dev tun0,push-continuation 2'),
+    ]);
+    assert.equal(tunnel.details.gatewayAddress, undefined);
+    assert.equal(tunnel.details.assignedAddress, undefined);
+    assert.equal(tunnel.details.interfaceName, undefined);
+    assert.equal(tunnel.details.linkGeneration, 0);
+  });
+
+  it('keeps the full interface name and its current address', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([
+      'TCP connection established with [AF_INET]203.0.113.10:443',
+      'net_addr_v6_add: 2001:db8::1/64 dev tun-vpn.1',
+    ]);
+    assert.equal(tunnel.details.gatewayAddress, '203.0.113.10');
+    assert.equal(tunnel.details.interfaceName, 'tun-vpn.1');
+    assert.equal(tunnel.details.assignedAddress, '2001:db8::1');
+    spawner.process.emitLog(['TUN/TAP device tun-vpn.2 opened']);
+    assert.equal(tunnel.details.interfaceName, 'tun-vpn.2');
+    assert.equal(tunnel.details.assignedAddress, undefined);
+    spawner.process.emitLog(['net_addr_v4_add: 10.1.2.3/32 dev tun-vpn.2']);
+    assert.equal(tunnel.details.assignedAddress, '10.1.2.3');
+  });
+
+  it('keeps what every part carried', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([FIRST, LAST]);
+    assert.deepEqual(tunnel.details.pushedRoutes, [
+      'route 10.1.0.0 255.255.0.0',
+      'route 10.2.0.0 255.255.0.0',
+    ]);
+    assert.deepEqual(tunnel.details.pushedDnsServers, ['10.0.0.4']);
+  });
+
+  it('is not complete until the last part, so a probe does not stop early', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([FIRST]);
+    assert.equal(tunnel.stage, 'auth');
+    spawner.process.emitLog([LAST]);
+    assert.equal(tunnel.stage, 'push');
+  });
+
+  it('replaces the previous reply once it is complete', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([FIRST, LAST, push('route 10.9.0.0 255.255.0.0')]);
+    assert.deepEqual(tunnel.details.pushedRoutes, ['route 10.9.0.0 255.255.0.0']);
+    assert.deepEqual(tunnel.details.pushedDnsServers, []);
+  });
+
+  it('does not carry half a reply over to a new connection', () => {
+    const { spawner, tunnel } = started();
+    spawner.process.emitLog([
+      FIRST,
+      'SIGUSR1[soft,connection-reset] received, process restarting',
+      LAST,
+    ]);
+    assert.deepEqual(tunnel.details.pushedRoutes, ['route 10.2.0.0 255.255.0.0']);
+    assert.deepEqual(tunnel.details.pushedDnsServers, []);
   });
 });
 

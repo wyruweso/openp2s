@@ -93,6 +93,19 @@ describe('assertTokenFits', () => {
     }
   });
 
+  it('does not present an assumed limit as a measured one', () => {
+    assert.throws(
+      () => assertTokenFits('x'.repeat(2300), { ...STOCK, assumed: true }),
+      (error: unknown) => {
+        assert.ok(error instanceof AuthError);
+        assert.match(error.message, /limit is unknown/);
+        assert.match(error.message, /assumed to be 127 bytes/);
+        assert.ok(!/supports a maximum/.test(error.message));
+        return true;
+      },
+    );
+  });
+
   it('never puts the token in the error', () => {
     // The message is printed, logged and pasted into bug reports.
     const token = `${'A'.repeat(200)}.${'B'.repeat(200)}`;

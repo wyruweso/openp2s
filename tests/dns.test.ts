@@ -352,6 +352,8 @@ describe('DNS servers pushed by the gateway', () => {
       'dhcp-option DNS 10.4.64.4;reboot',
       'dhcp-option DNS -h',
       'dhcp-option DNS 999.1.1.1',
+      'dhcp-option DNS6 fe80::1%eth0',
+      'dhcp-option DNS6 fd00:::53',
       'dhcp-option DNS',
       'dhcp-option dns 10.4.64.4',
       'x dhcp-option DNS 10.4.64.4',
