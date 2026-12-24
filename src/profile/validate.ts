@@ -7,6 +7,7 @@
  * anything it does not positively recognise, rather than to sanitise.
  */
 
+import { isIPv6 as isIPv6Address } from 'node:net';
 import { entraLoginHosts, isEntraLoginHost } from '../auth/loginHosts.ts';
 import { ProfileError } from '../errors.ts';
 
@@ -89,41 +90,9 @@ export function isIPv4(value: string): boolean {
   });
 }
 
-/**
- * IPv6, including the compressed `::` form and IPv4-mapped tails.
- *
- * Node's net.isIPv6 would do this, but doing it here keeps every profile
- * validation rule in one readable place and lets the error messages name the
- * offending XML element.
- */
+/** A profile cannot name a local interface scope. */
 export function isIPv6(value: string): boolean {
-  if (!/^[0-9A-Fa-f:.]+$/.test(value)) return false;
-
-  const doubleColons = value.split('::').length - 1;
-  if (doubleColons > 1) return false;
-
-  let head = value;
-  let tailGroups = 0;
-
-  // An IPv4 tail (::ffff:192.0.2.1) counts as two groups.
-  const lastColon = value.lastIndexOf(':');
-  const tail = value.slice(lastColon + 1);
-  if (tail.includes('.')) {
-    if (!isIPv4(tail)) return false;
-    head = value.slice(0, lastColon);
-    tailGroups = 2;
-  }
-
-  const [left, right] = doubleColons === 1 ? head.split('::') : [head, undefined];
-  const leftGroups = left && left.length > 0 ? left.split(':') : [];
-  const rightGroups = right && right.length > 0 ? right.split(':') : [];
-
-  for (const group of [...leftGroups, ...rightGroups]) {
-    if (!/^[0-9A-Fa-f]{1,4}$/.test(group)) return false;
-  }
-
-  const total = leftGroups.length + rightGroups.length + tailGroups;
-  return doubleColons === 1 ? total <= 7 : total === 8;
+  return !value.includes('%') && isIPv6Address(value);
 }
 
 export function validateIpAddress(value: string, field: string): string {

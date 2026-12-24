@@ -19,6 +19,7 @@ import { isValidInterfaceName } from '../network/dns.ts';
 import { redact, TunnelError } from '../errors.ts';
 import { isProcessAlive, type ProcessIdentity } from '../platform/lock.ts';
 import { describeLoaderFailure, REBUILD_HINT } from './binary.ts';
+import { isDefaultRoute } from './config.ts';
 
 /**
  * How far the connection got.
@@ -220,6 +221,8 @@ export interface OpenVpnProcessOptions {
   readonly spawner?: ProcessSpawner;
   /** How long to wait for "Initialization Sequence Completed". */
   readonly connectTimeoutMs?: number;
+  /** Leave out pushed default routes, which the config has OpenVPN ignore. */
+  readonly noDefaultRoute?: boolean;
   /** Called for each output line, already redacted. */
   readonly onLogLine?: (line: string) => void;
 }
@@ -514,7 +517,9 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     const push = PATTERNS.pushReply.exec(line);
     if (push?.[1]) {
       const entries = push[1].split(',').map((entry) => entry.trim());
-      const routes = entries.filter((entry) => entry.startsWith('route '));
+      const routes = entries
+        .filter((entry) => entry.startsWith('route '))
+        .filter((entry) => !(this.options.noDefaultRoute && isDefaultRoute(entry)));
       const servers = parsePushedDnsServers(push[1]);
 
       // A long reply arrives in parts; all but the last end in "push-continuation 2".

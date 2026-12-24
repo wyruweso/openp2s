@@ -116,6 +116,10 @@ export function buildProgram(): Command {
       'send the Azure OCC string and peer-info; only if a gateway rejects the session',
     )
     .option('--no-dns', 'do not apply the profile DNS settings')
+    .option(
+      '--no-default-route',
+      'keep internet traffic outside the VPN, even if the gateway or profile sends it all through',
+    )
     .option('--dns-all', 'route every DNS query over the VPN (~.), not just profile suffixes')
     .option('--dns-domain <suffix...>', 'extra DNS suffixes to route over the VPN')
     .option(
@@ -142,6 +146,7 @@ export function buildProgram(): Command {
         // commander's --no-dns sets dns:false.
         ...(options['experimentalAzureCompat'] === true ? { azureCompat: true } : {}),
         ...(options['dns'] === false ? { noDns: true } : {}),
+        ...(options['defaultRoute'] === false ? { noDefaultRoute: true } : {}),
         ...(options['dnsAll'] === true ? { dnsAll: true } : {}),
         ...(Array.isArray(options['dnsDomain'])
           ? { dnsDomains: options['dnsDomain'] as string[] }
