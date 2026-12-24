@@ -10,12 +10,22 @@
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import type { AuthOutcome, SessionCredential, TokenSource } from '../src/auth/entra.ts';
+import {
+  EntraAuthenticator,
+  type AuthOutcome,
+  type SessionCredential,
+  type TokenSource,
+} from '../src/auth/entra.ts';
+import { connectCommand } from '../src/cli/commands/connect.ts';
+import { NodeProcessSpawner } from '../src/openvpn/process.ts';
+import { SystemCommandRunner } from '../src/platform/exec.ts';
+import { ConnectionLock } from '../src/platform/lock.ts';
 import {
   AuthError,
   AuthUnreachableError,
@@ -281,13 +291,13 @@ describe('lifecycle: certificate authority', () => {
 
 describe('lifecycle: credential requests on a reconnect', () => {
   /** Plays OpenVPN's side of the management socket. */
-  async function openVpnSide(): Promise<{
+  async function openVpnSide(socketPath = paths.managementSocket): Promise<{
     received: string[];
     ask: () => void;
     until: (done: () => boolean) => Promise<void>;
     close: () => void;
   }> {
-    const socket = createConnection(paths.managementSocket);
+    const socket = createConnection(socketPath);
     await once(socket, 'connect');
     const received: string[] = [];
     let partial = '';
@@ -302,7 +312,7 @@ describe('lifecycle: credential requests on a reconnect', () => {
       until: async (done) => {
         const deadline = Date.now() + 2_000;
         while (!done()) {
-          assert.ok(Date.now() < deadline, `timed out; received ${JSON.stringify(received)}`);
+          assert.ok(Date.now() < deadline, 'management reply timed out');
           await new Promise((resolve) => setTimeout(resolve, 5));
         }
       },
@@ -348,6 +358,71 @@ describe('lifecycle: credential requests on a reconnect', () => {
 
     openVpn.close();
     await connection.disconnect();
+  });
+
+  it('returns 6 even if OpenVPN exits before connect starts waiting', async (t) => {
+    const env = process.env;
+    process.env = { ...env, XDG_RUNTIME_DIR: workDir, XDG_STATE_HOME: workDir };
+    t.after(() => {
+      process.env = env;
+    });
+    const events: NodeJS.EventEmitter = process;
+    for (const event of ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP', 'SIGUSR2']) {
+      const before = new Set(events.listeners(event));
+      t.after(() => {
+        for (const listener of events.listeners(event)) {
+          if (!before.has(listener)) events.off(event, listener as () => void);
+        }
+      });
+    }
+    const binary = join(workDir, 'openvpn');
+    writeFileSync(binary, '');
+    const hash = createHash('sha256').update('').digest('hex');
+    writeFileSync(
+      join(workDir, 'BUILDINFO'),
+      `openvpn_version=2.7.6\nuser_pass_len=4096\nbinary_sha256=${hash}\n`,
+    );
+    const spawner = new FakeSpawner({ script: SUCCESSFUL_CONNECT_LOG });
+    t.mock.method(ConnectionLock.prototype, 'acquire', async () => ({ acquired: true }));
+    t.mock.method(SystemCommandRunner.prototype, 'run', async () => ({
+      code: 0,
+      stdout: '',
+      stderr: '',
+    }));
+    t.mock.method(NodeProcessSpawner.prototype, 'spawn', spawner.spawn.bind(spawner));
+    t.mock.method(EntraAuthenticator.prototype, 'acquireToken', async () => successOutcome());
+    t.mock.method(EntraAuthenticator.prototype, 'acquireTokenSilently', async () => {
+      throw new SignInRequiredError('sign-in required');
+    });
+
+    t.mock.method(
+      Connection.prototype,
+      'waitForExit',
+      async function (this: Connection) {
+        t.after(() => this.cleanup());
+        const peer = await openVpnSide(join(workDir, 'openp2s', 'mgmt.sock'));
+        try {
+          peer.ask();
+          await peer.until(() => answers(peer.received) === 1);
+          peer.ask();
+          await peer.until(() => peer.received.includes('signal SIGTERM'));
+          spawner.process.exit(0);
+          return await this.waitForExit();
+        } finally {
+          peer.close();
+        }
+      },
+      { times: 1 },
+    );
+
+    const code = await connectCommand(join(import.meta.dirname, 'fixtures', 'valid-full.xml'), {
+      openvpnBinary: binary,
+      nonInteractive: true,
+      quiet: true,
+      noDns: true,
+    });
+    assert.equal(code, 6);
+    assert.ok(!existsSync(join(workDir, 'openp2s', 'session.json')));
   });
 
   it('stops OpenVPN and says why when the session cannot be renewed', async () => {

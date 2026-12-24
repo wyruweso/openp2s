@@ -141,7 +141,6 @@ export class Connection {
   private readonly session: SessionStore;
   private tunnel: OpenVpnProcess | undefined;
   private management: ManagementServer | undefined;
-  private renewalFailure: AuthError | undefined;
   private cleaning: Promise<void> | undefined;
   private pendingReconnect: TunnelDetails | undefined;
   private handlingReconnect = false;
@@ -149,6 +148,7 @@ export class Connection {
   private readonly established: EstablishedState = { dnsConfigured: false };
   /** Set when a teardown could not finish; the caller must not forget us. */
   private teardownIncomplete = false;
+  private renewalFailure: AuthError | undefined;
 
   constructor(options: ConnectionOptions) {
     this.options = options;
