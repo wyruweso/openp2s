@@ -34,13 +34,13 @@ const RESOLVECTL = '/usr/bin/openp2s-test-resolvectl';
 function makeConfigurator(
   runner: RecordingCommandRunner,
   euid = 0,
-  linkExists = true,
+  interfaceIndex: (name: string) => number | undefined = () => 7,
 ): SystemdResolvedConfigurator {
   return new SystemdResolvedConfigurator({
     runner,
     elevator: new Elevator({ euid }),
     resolvectlPath: RESOLVECTL,
-    interfaceExists: () => linkExists,
+    interfaceIndex,
   });
 }
 
@@ -147,14 +147,57 @@ describe('SystemdResolvedConfigurator.configure', () => {
     assert.deepEqual(runner.calls, []);
   });
 
-  it('escalates through sudo when not running as root', async () => {
+  it('tries as the user first, so a polkit rule can spare a reconnect the password', async () => {
     const runner = new RecordingCommandRunner();
     await makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], []);
 
     assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password default-route tun0 no`,
+      `${RESOLVECTL} --no-ask-password dns tun0 10.0.0.1`,
+    ]);
+  });
+
+  it('escalates through sudo when the direct call is refused', async () => {
+    // Also what happens on systemd before 256, which rejects --no-ask-password.
+    const runner = new RecordingCommandRunner((command) => ({
+      code: command === 'sudo' ? 0 : 1,
+      stdout: '',
+      stderr: '',
+    }));
+    await makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], []);
+
+    assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password default-route tun0 no`,
       `sudo -- ${RESOLVECTL} default-route tun0 no`,
+      `${RESOLVECTL} --no-ask-password dns tun0 10.0.0.1`,
       `sudo -- ${RESOLVECTL} dns tun0 10.0.0.1`,
     ]);
+  });
+
+  it('never lets the direct attempt open a password prompt', async () => {
+    // Without --no-ask-password a desktop polkit agent shows a dialog for every
+    // call, before sudo is even tried.
+    const runner = new RecordingCommandRunner();
+    await makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], ['contoso.example']);
+
+    for (const call of runner.calls.filter((candidate) => candidate.command !== 'sudo')) {
+      assert.equal(call.args[0], '--no-ask-password');
+    }
+  });
+
+  it('reports failure when neither route works', async () => {
+    const runner = new RecordingCommandRunner(() => ({ code: 1, stdout: '', stderr: '' }));
+    await assert.rejects(
+      () => makeConfigurator(runner, 1000).configure('tun0', ['10.0.0.1'], []),
+      NetworkError,
+    );
+    assert.ok(!runner.commandLines.some((line) => line.includes(' dns ')));
+  });
+
+  it('makes no direct attempt as root', async () => {
+    const runner = new RecordingCommandRunner();
+    await makeConfigurator(runner).configure('tun0', ['10.0.0.1'], []);
+    assert.ok(!runner.commandLines.some((line) => line.includes('--no-ask-password')));
   });
 
   it('passes each value as its own argv entry, never a shell string', async () => {
@@ -213,17 +256,74 @@ describe('SystemdResolvedConfigurator.revert', () => {
     assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun0`]);
   });
 
-  it('asks for nothing when the link has gone', async () => {
-    const runner = new RecordingCommandRunner();
-    await makeConfigurator(runner, 1000, false).revert('tun0');
-    assert.deepEqual(runner.calls, [], 'sudo could stop here to ask for a password');
+  it('says so when it fails, rather than letting the caller report success', async () => {
+    // teardownConnection() catches this and carries on with the cleanup.
+    const runner = new RecordingCommandRunner(() => ({ code: 1, stdout: '', stderr: 'denied' }));
+    await assert.rejects(
+      () => makeConfigurator(runner).revert('tun0'),
+      (error: unknown) => error instanceof NetworkError && /tun0/.test(error.message),
+    );
   });
 
-  it('never throws, because it runs on the cleanup path', async () => {
-    // If revert threw, a failed connect would abandon the remaining cleanup
-    // and leave credentials on disk.
+  it('runs nothing, and so asks for no password, once the link has gone', async () => {
+    const runner = new RecordingCommandRunner();
+    const dns = makeConfigurator(runner, 1000, () => undefined);
+    assert.equal(await dns.revert('tun0', 7), false);
+    assert.deepEqual(runner.calls, []);
+  });
+
+  it("leaves another VPN's interface alone when it has taken the name", async () => {
+    const runner = new RecordingCommandRunner();
+    const dns = makeConfigurator(runner, 1000, () => 9);
+    assert.equal(await dns.revert('tun0', 7), false);
+    assert.deepEqual(runner.calls, []);
+  });
+
+  it('targets the recorded index even if sudo has to wait for a password', async () => {
+    const runner = new RecordingCommandRunner((command) => ({
+      code: command === 'sudo' ? 0 : 1,
+      stdout: '',
+      stderr: '',
+    }));
+    assert.equal(await makeConfigurator(runner, 1000).revert('tun0', 7), true);
+    assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password revert 7`,
+      `sudo -- ${RESOLVECTL} revert 7`,
+    ]);
+  });
+
+  it('reverts by name when the session recorded no index', async () => {
+    const runner = new RecordingCommandRunner();
+    assert.equal(await makeConfigurator(runner).revert('tun0'), true);
+    assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun0`]);
+  });
+
+  it('is content when the link goes while it is being reverted', async () => {
+    let index: number | undefined = 7;
+    const runner = new RecordingCommandRunner(() => {
+      index = undefined;
+      return { code: 1, stdout: '', stderr: 'No such device' };
+    });
+    const dns = makeConfigurator(runner, 0, () => index);
+    assert.equal(await dns.revert('tun0', 7), false);
+  });
+
+  it('reverts as the user first, then through sudo', async () => {
+    const runner = new RecordingCommandRunner((command) => ({
+      code: command === 'sudo' ? 0 : 1,
+      stdout: '',
+      stderr: '',
+    }));
+    await makeConfigurator(runner, 1000).revert('tun0');
+    assert.deepEqual(runner.commandLines, [
+      `${RESOLVECTL} --no-ask-password revert tun0`,
+      `sudo -- ${RESOLVECTL} revert tun0`,
+    ]);
+  });
+
+  it('reports a missing resolvectl to teardown', async () => {
     const runner = new RecordingCommandRunner(() => new Error('resolvectl is gone'));
-    await makeConfigurator(runner).revert('tun0');
+    await assert.rejects(() => makeConfigurator(runner).revert('tun0'), NetworkError);
   });
 });
 
@@ -290,9 +390,9 @@ describe('only touches the interface it was given', () => {
     assert.deepEqual(runner.commandLines, [`${RESOLVECTL} revert tun3`]);
   });
 
-  it('ignores a revert for an implausible interface name', async () => {
+  it('refuses a revert for an implausible interface name', async () => {
     const runner = new RecordingCommandRunner();
-    await makeConfigurator(runner).revert('tun0 tun1');
+    await assert.rejects(() => makeConfigurator(runner).revert('tun0 tun1'), NetworkError);
     assert.deepEqual(runner.calls, []);
   });
 });
@@ -352,6 +452,8 @@ describe('DNS servers pushed by the gateway', () => {
       'dhcp-option DNS 10.4.64.4;reboot',
       'dhcp-option DNS -h',
       'dhcp-option DNS 999.1.1.1',
+      'dhcp-option DNS6 fe80::1%eth0',
+      'dhcp-option DNS6 fd00:::53',
       'dhcp-option DNS',
       'dhcp-option dns 10.4.64.4',
       'x dhcp-option DNS 10.4.64.4',

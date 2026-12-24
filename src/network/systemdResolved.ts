@@ -16,34 +16,48 @@ import type { CommandRunner } from '../platform/exec.ts';
 import type { Elevator } from '../platform/privilege.ts';
 import {
   ALL_DOMAINS,
-  interfaceExists,
   isValidInterfaceName,
   toRoutingDomains,
   type DnsConfigureOptions,
   type DnsConfigurator,
 } from './dns.ts';
+import { interfaceIndex } from './links.ts';
 
 export interface SystemdResolvedOptions {
   readonly runner: CommandRunner;
   readonly elevator: Elevator;
   readonly resolvectlPath?: string;
-  readonly interfaceExists?: (name: string) => boolean;
+  readonly interfaceIndex?: (name: string) => number | undefined;
 }
 
 export class SystemdResolvedConfigurator implements DnsConfigurator {
   private readonly runner: CommandRunner;
   private readonly elevator: Elevator;
   private readonly resolvectl: string;
-  private readonly interfaceExists: (name: string) => boolean;
+  private readonly interfaceIndex: (name: string) => number | undefined;
 
   constructor(options: SystemdResolvedOptions) {
     this.runner = options.runner;
     this.elevator = options.elevator;
     this.resolvectl = options.resolvectlPath ?? 'resolvectl';
-    this.interfaceExists = options.interfaceExists ?? interfaceExists;
+    this.interfaceIndex = options.interfaceIndex ?? interfaceIndex;
   }
 
   private async resolvectlRun(args: readonly string[]): Promise<void> {
+    // As the user first: a polkit rule can allow it, and a reconnect may come when
+    // nobody is there to give sudo a password. Refusal is normal, and so is systemd
+    // before 256 rejecting the option, which keeps a desktop from asking each time.
+    if (!this.elevator.isRoot) {
+      try {
+        const direct = await this.runner.run(this.resolvectl, ['--no-ask-password', ...args], {
+          timeoutMs: 15_000,
+        });
+        if (direct.code === 0) return;
+      } catch {
+        // Treated the same as a refusal.
+      }
+    }
+
     const plan = this.elevator.plan(this.resolvectl, args);
     await this.runner.run(plan.command, plan.args, { check: true, timeoutMs: 15_000 });
   }
@@ -99,25 +113,32 @@ export class SystemdResolvedConfigurator implements DnsConfigurator {
   }
 
   /**
-   * Revert the link to its default state.
+   * Revert the link to its default state. See DnsConfigurator.revert().
    *
-   * Never throws. This runs on the disconnect and failure paths, where an
-   * exception would abandon the rest of the cleanup; the caller is told about
-   * problems through the returned promise resolving normally, and the CLI
-   * prints a warning of its own if the interface is still configured.
+   * Usually there is nothing to do: openvpn takes the interface with it when it
+   * exits. Checking first saves a sudo password for a command that could only
+   * fail, or worse, that would succeed on another VPN's interface.
    */
-  async revert(interfaceName: string): Promise<void> {
-    // The link is usually gone already - openvpn tears down tun0 on exit, and
-    // systemd-resolved drops its configuration with it. Asking anyway could
-    // stop the disconnect on a sudo password prompt, for nothing.
-    if (!isValidInterfaceName(interfaceName) || !this.interfaceExists(interfaceName)) {
-      return;
+  async revert(interfaceName: string, index?: number): Promise<boolean> {
+    if (!isValidInterfaceName(interfaceName)) {
+      throw new NetworkError('refusing to revert DNS on an implausible interface name');
     }
+    if (!this.isStillThere(interfaceName, index)) return false;
+
     try {
-      await this.resolvectlRun(['revert', interfaceName]);
-    } catch {
-      // See above: this must not abandon the rest of the cleanup.
+      // The name can be reused while sudo waits for a password.
+      await this.resolvectlRun(['revert', index?.toString() ?? interfaceName]);
+      return true;
+    } catch (error) {
+      // It may have gone in the meantime.
+      if (!this.isStillThere(interfaceName, index)) return false;
+      throw new NetworkError(`failed to revert DNS on ${interfaceName}`, { cause: error });
     }
+  }
+
+  private isStillThere(interfaceName: string, index: number | undefined): boolean {
+    const current = this.interfaceIndex(interfaceName);
+    return current !== undefined && (index === undefined || current === index);
   }
 }
 

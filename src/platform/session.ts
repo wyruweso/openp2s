@@ -22,8 +22,10 @@ export interface SessionRecord {
   readonly version: 1;
   readonly profileName: string;
   readonly gateway: string;
-  /** pid of the openvpn process, which may be a sudo child. */
+  /** pid of the openvpn process, or of the sudo that started it if that is all we know. */
   readonly openvpnPid: number | undefined;
+  /** sudo forwards SIGTERM but cannot forward SIGKILL. */
+  readonly pidIsSudo?: boolean;
   /**
    * Start time of that process, from /proc.
    *
@@ -44,6 +46,8 @@ export interface SessionRecord {
   /** Set only by an owner that handles SIGUSR2, which would kill an older version. */
   readonly ownerStartTime?: number | undefined;
   readonly interfaceName: string | undefined;
+  /** Its kernel index, so a later interface of the same name is not taken for it. */
+  readonly interfaceIndex?: number | undefined;
   readonly assignedAddress: string | undefined;
   readonly dnsServers: readonly string[];
   readonly dnsDomains: readonly string[];
@@ -70,7 +74,7 @@ export interface SessionRecord {
     readonly commit: string | undefined;
     readonly patchStack: string | undefined;
     readonly binarySha256: string | undefined;
-    readonly userPassLen: number;
+    readonly userPassLen: number | undefined;
     readonly azureCompatAvailable: boolean;
   };
   /** Paths to remove on teardown. */
@@ -180,6 +184,9 @@ function isSessionRecord(value: unknown): value is SessionRecord {
 
   if (typeof record['ownerPid'] !== 'number') return false;
   if (record['openvpnPid'] !== undefined && typeof record['openvpnPid'] !== 'number') return false;
+
+  const index = record['interfaceIndex'];
+  if (index !== undefined && typeof index !== 'number') return false;
 
   return true;
 }

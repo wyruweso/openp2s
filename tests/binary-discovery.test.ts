@@ -220,16 +220,37 @@ describe('provenance that does not describe this binary', () => {
     assert.equal(found.patchStack, 'long-credentials experimental-azure-compat');
   });
 
+  it('does not infer a limit from an incomplete or malformed BUILDINFO', () => {
+    const dir = join(workDir, 'lib', 'openp2s');
+    const openvpn = plantBundle(dir, 'openvpn');
+    const sha = createHash('sha256').update(readFileSync(openvpn)).digest('hex');
+    for (const length of ['', 'NaN', 'Infinity', '0', '-1', '1.5', '1e6', '9007199254740992']) {
+      writeFileSync(join(dir, 'BUILDINFO'), `binary_sha256=${sha}\nuser_pass_len=${length}\n`);
+      assert.equal(locateOpenVpnBinary({ override: openvpn }).userPassLen, undefined, length);
+    }
+    writeFileSync(join(dir, 'BUILDINFO'), `binary_sha256=${sha}\n`);
+    assert.equal(locateOpenVpnBinary({ override: openvpn }).userPassLen, undefined);
+  });
+
+  it('requires the binary hash before trusting a credential limit', () => {
+    const dir = join(workDir, 'lib', 'openp2s');
+    const openvpn = plantBundle(dir, 'openvpn');
+    writeFileSync(join(dir, 'BUILDINFO'), 'user_pass_len=8192\n');
+    const found = locateOpenVpnBinary({ override: openvpn });
+    assert.equal(found.provenanceKnown, false);
+    assert.equal(found.userPassLen, undefined);
+  });
+
   it('believes nothing in a BUILDINFO that names a different binary', () => {
-    // The record describes different bytes, so nothing in it may be believed.
-    // 128 is the assumption that fails safe.
+    // The record describes different bytes, so nothing in it may be believed,
+    // and there is nothing else to go on: the limit is unknown, not 128.
     const dir = join(workDir, 'lib', 'openp2s');
     const openvpn = plantBundle(dir, 'openvpn');
     plantBuildInfo(dir, openvpn, { matching: false });
 
     const found = locateOpenVpnBinary({ override: openvpn });
     assert.equal(found.provenanceKnown, false);
-    assert.equal(found.userPassLen, 128, 'must not inherit 4096 from an unverified record');
+    assert.equal(found.userPassLen, undefined, 'must not inherit 4096 from an unverified record');
     assert.equal(found.patchStack, undefined);
     assert.equal(found.upstreamVersion, undefined);
     assert.equal(
