@@ -25,7 +25,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { AuthOutcome, TokenSource } from '../auth/entra.ts';
 import { groupTokenWarning } from '../auth/groupToken.ts';
 import { RuntimeCredentials, writePrivateFile } from '../auth/runtimeCredentials.ts';
-import { AuthUnreachableError, describeError, OpenP2SError, TunnelError } from '../errors.ts';
+import {
+  AuthError,
+  AuthUnreachableError,
+  describeError,
+  OpenP2SError,
+  TunnelError,
+} from '../errors.ts';
 import { AZURE_USERNAME } from '../openvpn/azureCompat.ts';
 import { ManagementServer, supportsMultilinePassword } from '../openvpn/management.ts';
 import {
@@ -147,6 +153,7 @@ export class Connection {
   private readonly established: EstablishedState = { dnsConfigured: false };
   /** Set when a teardown could not finish; the caller must not forget us. */
   private teardownIncomplete = false;
+  private renewalFailure: AuthError | undefined;
 
   constructor(options: ConnectionOptions) {
     this.options = options;
@@ -247,6 +254,8 @@ export class Connection {
         },
         onRefreshFailed: (error) => {
           if (this.cleaning) return;
+          // Management stops OpenVPN here. Its exit status loses the reason.
+          if (error instanceof AuthError) this.renewalFailure = error;
           events?.onWarning?.(
             `could not get a current Entra token to reconnect with: ${describeError(error)}. ` +
               'Stopping OpenVPN; run connect again.',
@@ -734,6 +743,10 @@ export class Connection {
 
   get failureReason(): string | undefined {
     return this.tunnel?.details.failureReason;
+  }
+
+  get renewalError(): AuthError | undefined {
+    return this.renewalFailure;
   }
 
   /** The gateway certificate's CN, once verified. */

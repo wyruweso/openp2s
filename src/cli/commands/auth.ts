@@ -26,7 +26,7 @@ import { cacheKeysForIdentity } from '../../auth/cache/identity.ts';
 import { groupTokenWarning } from '../../auth/groupToken.ts';
 import { tokenStoreMode } from '../../auth/cache/select.ts';
 import type { TokenCacheStore } from '../../auth/cache/store.ts';
-import { AuthError } from '../../errors.ts';
+import { AuthError, OpenP2SError } from '../../errors.ts';
 import { audienceApplicationId } from '../../profile/validate.ts';
 import {
   createAuthenticator,
@@ -52,6 +52,8 @@ export interface AuthLoginOptions extends GlobalOptions {
   readonly scope?: string;
   /** Ignore any cached session and force an interactive sign-in. */
   readonly force?: boolean;
+  /** Print the browser sign-in URL for another machine instead of opening it. */
+  readonly noBrowser?: boolean;
 }
 
 export interface AuthClearOptions extends GlobalOptions {
@@ -191,6 +193,9 @@ export async function authLoginCommand(
     throw new AuthError('OPENP2S_TOKEN_STORE=memory keeps no session, so auth login does nothing', {
       hint: 'connect signs in by itself.',
     });
+  }
+  if (options.noBrowser && options.authFlow === 'device-code') {
+    throw new OpenP2SError('--no-browser applies to the browser flow, not --auth device-code');
   }
 
   const context = createContext(options);

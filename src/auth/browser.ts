@@ -44,6 +44,38 @@ export function validateAuthenticationUrl(value: string): URL {
   return parsed;
 }
 
+export interface RemoteSignIn {
+  /** The validated sign-in URL. */
+  readonly url: string;
+  /** Where MSAL listens for the reply, on this machine's loopback. */
+  readonly port: number;
+}
+
+/**
+ * The sign-in URL for a browser on another machine, and the port to forward.
+ *
+ * The PKCE verifier never leaves this process, so the URL itself redeems nothing.
+ */
+export function remoteSignIn(url: string): RemoteSignIn {
+  const validated = validateAuthenticationUrl(url);
+
+  let redirect: URL;
+  try {
+    redirect = new URL(validated.searchParams.get('redirect_uri') ?? '');
+  } catch {
+    throw new AuthError('the sign-in URL carries no reply address to forward');
+  }
+  if (
+    redirect.protocol !== 'http:' ||
+    !['localhost', '127.0.0.1'].includes(redirect.hostname) ||
+    !/^[0-9]+$/.test(redirect.port)
+  ) {
+    throw new AuthError(`the sign-in reply address is not a loopback port: ${redirect.origin}`);
+  }
+
+  return { url: validated.href, port: Number(redirect.port) };
+}
+
 interface Opener {
   readonly command: string;
   readonly args: (url: string) => string[];

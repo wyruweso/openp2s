@@ -54,6 +54,8 @@ export interface ConnectOptions extends ContextOptions {
   /** Which interactive sign-in flow to use. */
   readonly authFlow?: InteractiveFlow;
   readonly scope?: string;
+  /** Renew the cached session silently or fail; never start a sign-in. */
+  readonly nonInteractive?: boolean;
   readonly openvpnBinary?: string;
   /**
    * Proceed with an OpenVPN whose capabilities cannot be established.
@@ -259,6 +261,7 @@ async function runConnect(
     ...(options.clientId ? { clientId: options.clientId } : {}),
     ...(options.authFlow ? { flow: options.authFlow } : {}),
     ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.nonInteractive ? { nonInteractive: true } : {}),
   });
 
   const connection = new Connection({
@@ -351,6 +354,9 @@ async function runConnect(
   } catch (error) {
     // Stopping OpenVPN makes connect() fail too; that is not worth reporting.
     if (stopping) return await stopping;
+    if (options.nonInteractive && connection.renewalError && !connection.hasResidue) {
+      throw connection.renewalError;
+    }
     throw error;
   }
 
@@ -392,6 +398,10 @@ async function runConnect(
     ui.line();
     ui.ok('Disconnected');
     return 0;
+  }
+
+  if (options.nonInteractive && connection.renewalError && !connection.hasResidue) {
+    return connection.renewalError.exitCode;
   }
 
   ui.line();
