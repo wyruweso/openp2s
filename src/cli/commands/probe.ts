@@ -40,8 +40,8 @@ const NO_DNS: DnsConfigurator = {
   configure(): Promise<void> {
     return Promise.reject(new OpenP2SError('probe mode must never configure DNS'));
   },
-  revert(): Promise<void> {
-    return Promise.resolve();
+  revert(): Promise<boolean> {
+    return Promise.resolve(false);
   },
 };
 

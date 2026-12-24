@@ -95,8 +95,9 @@ class FakeDns implements DnsConfigurator {
     this.configured.push({ iface, servers: [...servers], domains: [...domains] });
   }
 
-  async revert(iface: string): Promise<void> {
+  async revert(iface: string): Promise<boolean> {
     this.reverted.push(iface);
+    return true;
   }
 }
 
@@ -971,6 +972,17 @@ describe('lifecycle: disconnect', () => {
     // Cleanup runs exactly once, so DNS is not reverted repeatedly.
     assert.deepEqual(dns.reverted, ['tun0']);
     assertNoSecretsLeftBehind();
+  });
+
+  it('makes a second caller wait for the teardown already running', async () => {
+    // Ctrl+C while a teardown is under way exits when disconnect() resolves, so
+    // resolving early would cut the first one short.
+    const { connection } = build();
+    await connection.connect();
+    void connection.cleanup();
+    await connection.disconnect();
+    assertNoSecretsLeftBehind();
+    assert.ok(!existsSync(paths.sessionFile));
   });
 
   it('warns but still removes the token when reverting DNS throws', async () => {
