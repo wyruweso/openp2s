@@ -268,6 +268,20 @@ sites then stop working unless your organisation routes them onwards.
 only the virtual network goes through the VPN. Check that your organisation
 allows it.
 
+## Several VPNs at once
+
+Give each further connection a name:
+
+```bash
+openp2s connect work.xml
+openp2s connect client.xml --name client
+openp2s status --all
+openp2s disconnect --name client
+```
+
+Each has its own interface, routes and split DNS. OpenP2S warns when two
+connections claim the same network or DNS suffix.
+
 ## Troubleshooting
 
 Start here:

@@ -105,6 +105,7 @@ export function buildProgram(): Command {
       '--allow-unsupported-openvpn',
       'use an OpenVPN whose capabilities cannot be established',
     )
+    .option('--name <name>', 'name this connection, to run it next to another one')
     .option('--timeout <seconds>', 'how long to wait for the tunnel', '90')
     .option('--askpass', 'have sudo ask for the password through the program in SUDO_ASKPASS')
     .option(
@@ -129,6 +130,7 @@ export function buildProgram(): Command {
     .action(async (profile: string, options: Record<string, unknown>, command: Command) => {
       const code = await connectCommand(profile, {
         ...rootOptions(command),
+        ...(typeof options['name'] === 'string' ? { name: options['name'] } : {}),
         ...(typeof options['ca'] === 'string' ? { ca: options['ca'] } : {}),
         ...(typeof options['clientId'] === 'string' ? { clientId: options['clientId'] } : {}),
         ...(typeof options['auth'] === 'string'
@@ -159,10 +161,12 @@ export function buildProgram(): Command {
   program
     .command('disconnect')
     .description('disconnect the VPN and clean up')
+    .option('--name <name>', 'which connection, if it was given a name')
     .option('--grace <seconds>', 'how long to wait before SIGKILL', '5')
     .action(async (options: Record<string, unknown>, command: Command) => {
       process.exitCode = await disconnectCommand({
         ...rootOptions(command),
+        ...(typeof options['name'] === 'string' ? { name: options['name'] } : {}),
         graceSeconds: parseWholeNumber(options['grace'], '--grace', 5, 0),
       });
     });
@@ -170,17 +174,25 @@ export function buildProgram(): Command {
   program
     .command('reconnect')
     .description('drop the gateway connection and make a new one, without signing in')
-    .action(async (_options: Record<string, unknown>, command: Command) => {
-      process.exitCode = await reconnectCommand(rootOptions(command));
+    .option('--name <name>', 'which connection, if it was given a name')
+    .action(async (options: Record<string, unknown>, command: Command) => {
+      process.exitCode = await reconnectCommand({
+        ...rootOptions(command),
+        ...(typeof options['name'] === 'string' ? { name: options['name'] } : {}),
+      });
     });
 
   program
     .command('status')
     .description('show the current connection')
+    .option('--name <name>', 'which connection, if it was given a name')
+    .option('--all', 'every connection; with --json, as an array')
     .option('--json', 'machine-readable output')
     .action(async (options: Record<string, unknown>, command: Command) => {
       process.exitCode = await statusCommand({
         ...rootOptions(command),
+        ...(typeof options['name'] === 'string' ? { name: options['name'] } : {}),
+        ...(options['all'] === true ? { all: true } : {}),
         ...(options['json'] === true ? { json: true } : {}),
       });
     });
@@ -243,6 +255,7 @@ export function buildProgram(): Command {
     .description('check the environment, the profile, and a live connection')
     .argument('[profile]', 'path to azurevpnconfig.xml')
     .option('--ca <path>', 'CA certificate to check for')
+    .option('--name <name>', 'which connection to check, if it was given a name')
     .option(
       '--dns-probe <hostname>',
       'check that this hostname resolves to a private address through the VPN',
@@ -251,6 +264,7 @@ export function buildProgram(): Command {
       async (profile: string | undefined, options: Record<string, unknown>, command: Command) => {
         process.exitCode = await doctorCommand(profile, {
           ...rootOptions(command),
+          ...(typeof options['name'] === 'string' ? { name: options['name'] } : {}),
           ...(typeof options['ca'] === 'string' ? { ca: options['ca'] } : {}),
           ...(typeof options['dnsProbe'] === 'string' ? { dnsProbe: options['dnsProbe'] } : {}),
         });

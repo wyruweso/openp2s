@@ -88,6 +88,11 @@ OpenVPN configuration and the management socket. When the compatibility
 fallback described under
 .B SECURITY
 is used, the temporary credentials file lives here too, mode 0600.
+A connection started with
+.B \-\-name
+keeps its files in a directory of its own under
+.IR named/ ,
+and can run next to others. Without a name only one can run on the machine.
 .TP
 .I ~/.local/state/openp2s/cache/
 Persistent Entra token cache, unless

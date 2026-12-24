@@ -23,7 +23,9 @@ import { ConnectionLock } from '../../platform/lock.ts';
 import { ensurePrivateDir } from '../../platform/paths.ts';
 import type { SessionRecord } from '../../platform/session.ts';
 import { Connection } from '../connection.ts';
+import { knownConnections, overlaps } from '../connections.ts';
 import {
+  commandFor,
   createAuthenticator,
   createContext,
   createDnsConfigurator,
@@ -42,12 +44,14 @@ import type { Ui } from '../ui.ts';
 const TEARDOWN_INCOMPLETE_EXIT = 5;
 
 /** The individual problems are already reported through `onWarning`. */
-function reportResidue(ui: Ui): void {
+function reportResidue(ui: Ui, name: string | undefined): void {
   ui.line();
   ui.warn(
     'the disconnect did not finish; the session record is kept so the cleanup can be retried',
   );
-  ui.hint('Run `openp2s disconnect` again, or `openp2s status` to see what remains.');
+  ui.hint(
+    `Run \`${commandFor('disconnect', name)}\` again, or \`${commandFor('status', name)}\` to see what remains.`,
+  );
 }
 
 export interface ConnectOptions extends ContextOptions {
@@ -114,7 +118,7 @@ export async function connectCommand(
   // then deciding is a race, and two simultaneous connects would both see
   // "nothing running" and both proceed.
   ensurePrivateDir(paths.runtimeDir);
-  const lock = new ConnectionLock(paths.lockFile);
+  const lock = new ConnectionLock(paths.lockFile, options.name);
   const acquisition = await lock.acquire(resolve(profilePath));
 
   if (!acquisition.acquired) {
@@ -122,7 +126,10 @@ export async function connectCommand(
     const since = acquisition.heldBy ? ` since ${acquisition.heldBy.acquiredAt}` : '';
     const what = existing ? `already connected to ${existing.gateway}` : 'already connecting';
     throw new OpenP2SError(`${what}${since}`, {
-      hint: 'Run: openp2s disconnect',
+      hint:
+        `Run: ${commandFor('disconnect', options.name)}\n` +
+        'To keep both, give this one a name of its own:\n' +
+        '  openp2s connect <profile> --name <name>',
     });
   }
 
@@ -248,7 +255,7 @@ async function runConnect(
         'Private Link.\n\n' +
         'Start it:      sudo systemctl enable --now systemd-resolved\n' +
         'On Debian, install it first:  sudo apt install systemd-resolved\n' +
-        'Or connect without DNS configuration:  openp2s connect <profile> --no-dns',
+        `Or connect without DNS configuration:  ${commandFor('connect <profile>', options.name)} --no-dns`,
     });
   }
 
@@ -272,6 +279,7 @@ async function runConnect(
   const connection = new Connection({
     profile,
     profilePath: resolve(profilePath),
+    ...(options.name ? { connectionName: options.name } : {}),
     paths,
     binary,
     caPath: ca.path,
@@ -327,7 +335,7 @@ async function runConnect(
     await connection.disconnect();
     lock.release();
     if (connection.hasResidue) {
-      reportResidue(ui);
+      reportResidue(ui, options.name);
       return TEARDOWN_INCOMPLETE_EXIT;
     }
     ui.ok('Disconnected');
@@ -379,6 +387,8 @@ async function runConnect(
     ],
   ]);
   ui.line();
+  for (const warning of overlaps(record, options.name, await knownConnections(ui)))
+    ui.warn(warning);
   ui.line('Press Ctrl+C to disconnect.');
 
   // Hold the foreground until openvpn exits, whether that is because the user
@@ -399,7 +409,7 @@ async function runConnect(
 
   if (requested) {
     if (connection.hasResidue) {
-      reportResidue(ui);
+      reportResidue(ui, options.name);
       return TEARDOWN_INCOMPLETE_EXIT;
     }
     ui.line();
@@ -418,7 +428,7 @@ async function runConnect(
       : `openvpn exited unexpectedly with code ${exit.code ?? 'unknown'}`,
   );
   if (connection.hasResidue) {
-    reportResidue(ui);
+    reportResidue(ui, options.name);
     return TEARDOWN_INCOMPLETE_EXIT;
   }
   ui.ok('Cleaned up');

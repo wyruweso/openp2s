@@ -20,7 +20,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describeError, OpenP2SError } from '../../errors.ts';
 import { ConnectionLock, isProcessAlive, type LockHolder } from '../../platform/lock.ts';
 import { teardownConnection, type TeardownTargets } from '../teardown.ts';
-import { createContext, createDnsConfigurator, type GlobalOptions } from '../context.ts';
+import {
+  commandFor,
+  createContext,
+  createDnsConfigurator,
+  type GlobalOptions,
+} from '../context.ts';
+import { hintOthers } from './status.ts';
 
 export interface DisconnectOptions extends GlobalOptions {
   /** Wait this long for openvpn to exit before SIGKILL. */
@@ -47,6 +53,7 @@ export async function disconnectCommand(options: DisconnectOptions = {}): Promis
     const holder = new ConnectionLock(paths.lockFile).read();
     if (!(await stopPendingConnect(holder, grace * 1000 + CONNECT_CLEANUP_MS))) {
       ui.line('Not connected.');
+      await hintOthers(ui, options.name);
       return 0;
     }
     record = await context.session.read();
@@ -105,7 +112,9 @@ export async function disconnectCommand(options: DisconnectOptions = {}): Promis
     `disconnected with ${result.problems.length} problem${result.problems.length === 1 ? '' : 's'}; ` +
       'the session record is kept so the cleanup can be retried',
   );
-  ui.hint('Run `openp2s disconnect` again, or `openp2s status` to see what remains.');
+  ui.hint(
+    `Run \`${commandFor('disconnect', options.name)}\` again, or \`${commandFor('status', options.name)}\` to see what remains.`,
+  );
   return 5;
 }
 
