@@ -258,6 +258,21 @@ describe('teardown: stopping a process it did not spawn', () => {
     assert.equal(result.complete, true);
   });
 
+  it('keeps the session recoverable when only sudo can be signalled', async () => {
+    const child = await spawnChild({ ignoresSigterm: true });
+    const sent: string[] = [];
+    const result = await teardownConnection(
+      {
+        openvpnPid: child.pid,
+        openvpnStartTime: processStartTime(child.pid ?? 0),
+        pidIsSudo: true,
+      },
+      { dns, signal: realSignal(sent), graceMs: 0 },
+    );
+    assert.deepEqual(sent, ['SIGTERM']);
+    assert.equal(result.complete, false);
+  });
+
   it('escalates to SIGKILL when SIGTERM is ignored', async () => {
     // openvpn can be wedged in a syscall, or trapping SIGTERM while it tries
     // to close a tunnel that is already gone. Without escalation the teardown

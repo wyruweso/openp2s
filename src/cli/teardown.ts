@@ -32,6 +32,7 @@ import { isProcessAlive } from '../platform/lock.ts';
 /** Everything a teardown may need to undo. */
 export interface TeardownTargets {
   readonly openvpnPid?: number | undefined;
+  readonly pidIsSudo?: boolean | undefined;
   /** Carried through every liveness check, so a recycled pid is not signalled. */
   readonly openvpnStartTime?: number | undefined;
   readonly interfaceName?: string | undefined;
@@ -76,6 +77,7 @@ async function stopProcess(
   startTime: number | undefined,
   graceMs: number,
   signal: TeardownOptions['signal'],
+  pidIsSudo: boolean | undefined,
 ): Promise<boolean> {
   // A process that is already gone is stopped, whether or not we were given a
   // way to signal it.
@@ -101,6 +103,9 @@ async function stopProcess(
   // Without a start time we cannot tell our process from one that inherited
   // its pid. SIGTERM to a stranger is survivable; SIGKILL is not.
   if (startTime === undefined) return false;
+
+  // Killing the wrapper would leave the tunnel running and erase its recovery record.
+  if (pidIsSudo) return false;
 
   try {
     await signal(pid, 'SIGKILL');
@@ -137,6 +142,7 @@ export async function teardownConnection(
             targets.openvpnStartTime,
             options.graceMs ?? DEFAULT_GRACE_MS,
             options.signal,
+            targets.pidIsSudo,
           );
     } catch (error) {
       tunnelStopped = false;

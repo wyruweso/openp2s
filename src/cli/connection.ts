@@ -473,13 +473,14 @@ export class Connection {
   }
 
   /** The process to record, signal and watch: OpenVPN if known, or else the child. */
-  private processFields(): Pick<SessionRecord, 'openvpnPid' | 'openvpnStartTime'> {
+  private processFields(): Pick<SessionRecord, 'openvpnPid' | 'openvpnStartTime' | 'pidIsSudo'> {
     if (this.openvpn) {
       return { openvpnPid: this.openvpn.pid, openvpnStartTime: this.openvpn.startTime };
     }
     const pid = this.tunnel?.pid;
     return {
       openvpnPid: pid,
+      ...(this.tunnel?.childIsSudo ? { pidIsSudo: true } : {}),
       openvpnStartTime: pid === undefined ? undefined : processStartTime(pid),
     };
   }

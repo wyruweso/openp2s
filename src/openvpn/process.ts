@@ -273,6 +273,10 @@ export class OpenVpnProcess extends EventEmitter<OpenVpnEvents> {
     return this.process?.pid;
   }
 
+  get childIsSudo(): boolean {
+    return this.options.elevated === true;
+  }
+
   get hasExited(): boolean {
     return this.exited;
   }

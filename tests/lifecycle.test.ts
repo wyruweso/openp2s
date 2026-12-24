@@ -149,6 +149,7 @@ afterEach(() => {
 });
 
 interface BuildOptions {
+  readonly elevator?: Elevator;
   readonly auth?: TokenSource;
   readonly dns?: FakeDns;
   readonly spawner?: FakeSpawner;
@@ -195,7 +196,7 @@ function build(options: BuildOptions = {}): {
           : successOutcome(),
       ),
     dns,
-    elevator: new Elevator({ euid: 0 }),
+    elevator: options.elevator ?? new Elevator({ euid: 0 }),
     spawner,
     connectTimeoutMs: options.connectTimeoutMs ?? 2_000,
     stopGracePeriodMs: options.stopGracePeriodMs ?? 200,
@@ -996,6 +997,17 @@ describe('lifecycle: session record', () => {
     assert.equal(record.openvpnStartTime, undefined, 'an unreadable start time stays absent');
 
     await connection.disconnect();
+  });
+
+  it('records when the only known pid belongs to sudo', async () => {
+    const { connection, spawner } = build({
+      elevator: new Elevator({ euid: 1000, path: '/usr/bin:/bin' }),
+      useCredentialsFile: true,
+    });
+    const record = await connection.connect();
+    await connection.disconnect();
+    assert.equal(record.openvpnPid, spawner.process.pid);
+    assert.equal(record.pidIsSudo, true);
   });
 
   it("records and stops OpenVPN by its own pid, which is not the child's under sudo", async () => {
