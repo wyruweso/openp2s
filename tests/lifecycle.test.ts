@@ -25,7 +25,7 @@ import { routeFromPrefix, type AzureVpnProfile } from '../src/profile/types.ts';
 import type { OpenP2SPaths, UserIdentity } from '../src/platform/paths.ts';
 import { Elevator } from '../src/platform/privilege.ts';
 import { SessionStore, type SessionRecord } from '../src/platform/session.ts';
-import { Connection } from '../src/cli/connection.ts';
+import { Connection, type ConnectionOptions } from '../src/cli/connection.ts';
 import {
   AUTH_FAILED_LOG,
   FakeSpawner,
@@ -154,9 +154,9 @@ interface BuildOptions {
   readonly azureCompat?: boolean;
   /** Force the 0600 credentials file instead of the management socket. */
   readonly useCredentialsFile?: boolean;
-  readonly binaryVersion?: string;
+  readonly binaryVersion?: string | undefined;
   /** What the build reports as its USER_PASS_LEN, as BUILDINFO would. */
-  readonly credentialLimits?: { readonly userPassLen: number };
+  readonly credentialLimits?: ConnectionOptions['credentialLimits'];
   /** Overrides the token the fake authenticator returns. */
   readonly accessToken?: string;
   readonly verifyName?: string;
@@ -180,7 +180,8 @@ function build(options: BuildOptions = {}): {
   const connection = new Connection({
     profile: options.profile ?? profile,
     paths,
-    binary: options.binaryVersion ? { ...BINARY, upstreamVersion: options.binaryVersion } : BINARY,
+    binary:
+      'binaryVersion' in options ? { ...BINARY, upstreamVersion: options.binaryVersion } : BINARY,
     caPath: '/etc/ssl/certs/DigiCert_Global_Root_G2.pem',
     authenticator:
       options.auth ??
@@ -644,6 +645,31 @@ describe('lifecycle: the token has to fit', () => {
     await patched.connection.connect();
     assert.deepEqual(patched.warnings, [], 'no warning is warranted at 200 of 4095 bytes');
     await patched.connection.disconnect();
+  });
+});
+
+describe('lifecycle: an OpenVPN nothing is known about', () => {
+  // What --allow-unsupported-openvpn leads to: no BUILDINFO, so no version and
+  // no USER_PASS_LEN.
+  const UNKNOWN = { binaryVersion: undefined, credentialLimits: 'unknown' } as const;
+
+  it('connects, warning that the token may be truncated', async () => {
+    const { connection, spawner, warnings } = build({ ...UNKNOWN, accessToken: 'x'.repeat(2300) });
+    await connection.connect();
+    await connection.disconnect();
+
+    assert.equal(spawner.spawnCount, 1);
+    const warning = warnings.find((message) => /2300 bytes/.test(message));
+    assert.match(warning ?? '', /longest credential this OpenVPN accepts is unknown/);
+    assert.match(warning ?? '', /cut short/);
+  });
+
+  it('does not claim to know its version', async () => {
+    const { connection, warnings } = build(UNKNOWN);
+    await connection.connect();
+    await connection.disconnect();
+    assert.ok(!warnings.some((message) => /predates/.test(message)), JSON.stringify(warnings));
+    assert.ok(warnings.some((message) => /version is unknown/.test(message)));
   });
 });
 

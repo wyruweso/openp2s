@@ -70,7 +70,7 @@ export interface SessionRecord {
     readonly commit: string | undefined;
     readonly patchStack: string | undefined;
     readonly binarySha256: string | undefined;
-    readonly userPassLen: number;
+    readonly userPassLen: number | undefined;
     readonly azureCompatAvailable: boolean;
   };
   /** Paths to remove on teardown. */
