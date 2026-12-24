@@ -59,7 +59,8 @@ export interface ConnectOptions extends GlobalOptions {
    * Proceed with an OpenVPN whose capabilities cannot be established.
    *
    * Without BUILDINFO beside it, OpenP2S cannot know its USER_PASS_LEN, and a
-   * stock build truncates the Entra token silently.
+   * stock build truncates the Entra token silently. So the size check that would
+   * catch that is skipped, with a warning.
    */
   readonly allowUnsupportedOpenvpn?: boolean;
   /**
@@ -149,11 +150,11 @@ async function runConnect(
   // distribution's own OpenVPN. Its USER_PASS_LEN would then be 128, the
   // token would be truncated, and the gateway would reject a credential that
   // looked fine on this side. Refuse rather than guess.
-  if (!binary.provenanceKnown && !options.allowUnsupportedOpenvpn) {
+  if (binary.userPassLen === undefined && !options.allowUnsupportedOpenvpn) {
     throw new OpenP2SError(`cannot establish what ${binary.path} is`, {
       hint:
-        'No BUILDINFO was found beside it, so its USER_PASS_LEN and patch\n' +
-        'stack are unknown. A stock OpenVPN truncates the Entra access token\n' +
+        'No matching BUILDINFO gives a valid USER_PASS_LEN for this binary.\n' +
+        'A stock OpenVPN truncates the Entra access token\n' +
         'and the gateway rejects it, which looks like a server fault.\n\n' +
         'Use the binary from scripts/build-openvpn.sh or the openp2s package,\n' +
         'or pass --allow-unsupported-openvpn to try anyway.',
@@ -268,7 +269,9 @@ async function runConnect(
     ...(skipDns ? { skipDns: true } : {}),
     ...(options.dnsAll ? { dnsAllDomains: true } : {}),
     ...(options.dnsDomains ? { extraDnsDomains: options.dnsDomains } : {}),
-    credentialLimits: { userPassLen: binary.userPassLen },
+    // Unknown only with --allow-unsupported-openvpn: anything else was refused above.
+    credentialLimits:
+      binary.userPassLen === undefined ? 'unknown' : { userPassLen: binary.userPassLen },
     events: {
       onAuthenticated: (outcome) => {
         ui.ok(
