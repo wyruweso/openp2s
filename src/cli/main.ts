@@ -106,6 +106,7 @@ export function buildProgram(): Command {
       'use an OpenVPN whose capabilities cannot be established',
     )
     .option('--timeout <seconds>', 'how long to wait for the tunnel', '90')
+    .option('--askpass', 'have sudo ask for the password through the program in SUDO_ASKPASS')
     .option(
       '--allow-system-trust-store',
       'connect a pinned-root profile using the system CA store (a weaker policy)',
@@ -136,6 +137,7 @@ export function buildProgram(): Command {
           : {}),
         ...(options['allowUnsupportedOpenvpn'] === true ? { allowUnsupportedOpenvpn: true } : {}),
         ...(options['allowSystemTrustStore'] === true ? { allowSystemTrustStore: true } : {}),
+        ...(options['askpass'] === true ? { askpass: true } : {}),
         ...(typeof options['verifyName'] === 'string' ? { verifyName: options['verifyName'] } : {}),
         // commander's --no-dns sets dns:false.
         ...(options['experimentalAzureCompat'] === true ? { azureCompat: true } : {}),

@@ -28,9 +28,14 @@ import { AuthError } from '../errors.ts';
  */
 export const DEFAULT_USER_PASS_LEN = 4096;
 
+/** USER_PASS_LEN in an unpatched OpenVPN. */
+export const STOCK_USER_PASS_LEN = 128;
+
 export interface CredentialLimits {
   /** Total buffer size, including the NUL terminator. */
   readonly userPassLen: number;
+  /** The size is a guess about this build, so messages must not state it as fact. */
+  readonly assumed?: boolean;
 }
 
 export function usableCredentialBytes(limits: CredentialLimits): number {
@@ -52,6 +57,17 @@ export function assertTokenFits(
   const maximum = usableCredentialBytes(limits);
 
   if (bytes > maximum) {
+    if (limits.assumed) {
+      throw new AuthError(
+        `Entra access token is ${bytes} bytes, and this OpenVPN's limit is unknown and assumed to be ${maximum} bytes.`,
+        {
+          hint:
+            'If that is right, OpenVPN would silently truncate the token and the gateway\n' +
+            'would reject it. Use the OpenVPN that ships with OpenP2S, or one with its\n' +
+            'BUILDINFO beside it.',
+        },
+      );
+    }
     throw new AuthError(
       `Entra access token is ${bytes} bytes, but this OpenVPN build supports a maximum of ${maximum} bytes.`,
       {
@@ -63,6 +79,21 @@ export function assertTokenFits(
       },
     );
   }
+}
+
+/**
+ * The warning for sending a token to an OpenVPN whose limit is unknown.
+ *
+ * Only for someone who asked to use such a build. Truncation is silent, so this
+ * is the only thing that would connect a later rejection with its cause.
+ */
+export function unknownLimitWarning(accessToken: string): string {
+  const bytes = Buffer.byteLength(accessToken, 'utf8');
+  return (
+    `the longest credential this OpenVPN accepts is unknown, and the Entra access token is ${bytes} bytes. ` +
+    `A stock OpenVPN takes ${STOCK_USER_PASS_LEN - 1}, and sends a longer one cut short without saying so. ` +
+    'If the gateway rejects the sign-in, suspect this first'
+  );
 }
 
 /**

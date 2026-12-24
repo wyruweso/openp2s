@@ -69,7 +69,9 @@ export async function disconnectCommand(options: DisconnectOptions = {}): Promis
   const targets: TeardownTargets = {
     openvpnPid: record.openvpnPid,
     openvpnStartTime: record.openvpnStartTime,
+    pidIsSudo: record.pidIsSudo,
     interfaceName: record.interfaceName,
+    interfaceIndex: record.interfaceIndex,
     dnsConfigured: record.dnsServers.length > 0,
     artifacts: [
       // Prefer the paths in the record, so a session written by an older

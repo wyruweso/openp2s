@@ -133,6 +133,13 @@ Run `openp2s <command> --help` for options, or `man openp2s`.
 OpenP2S runs as your normal user. `sudo openp2s ...` is refused — it elevates
 only the two operations that need root.
 
+Without a terminal, for example from a desktop shortcut, `sudo` cannot ask for
+your password. Name a program that can, and pass `--askpass`:
+
+```bash
+SUDO_ASKPASS=/usr/bin/ssh-askpass openp2s connect azurevpnconfig.xml --askpass
+```
+
 ## How it works
 
 1. Parses your Azure VPN profile.
