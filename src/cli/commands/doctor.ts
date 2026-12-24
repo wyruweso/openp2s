@@ -14,6 +14,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { isIPv6, SocketAddress } from 'node:net';
 import { PINNED_ROOT_MESSAGE, pinnedRootSupport, resolveCaPath } from '../../openvpn/ca.ts';
 import {
   findLoaderFailure,
@@ -106,11 +107,35 @@ export function parseResolvectlField(status: string, label: string): string[] {
 
   for (let index = start + 1; index < lines.length; index += 1) {
     const line = lines[index] ?? '';
-    // A continuation line is indented and carries no "Label:" of its own.
-    if (!/^\s+\S/.test(line) || /^\s*[A-Z][A-Za-z ]*:/.test(line)) break;
+    // A wrapped IPv6 address can start with "FACE:" too.
+    if (!/^\s+\S/.test(line) || /^\s*[A-Za-z][A-Za-z ]*:(?:\s|$)/.test(line)) break;
     values.push(...line.trim().split(/\s+/).filter(Boolean));
   }
   return values;
+}
+
+function resolverAddress(value: string): string {
+  return isIPv6(value) && !value.includes('%')
+    ? new SocketAddress({ address: value, family: 'ipv6' }).address
+    : value;
+}
+
+/**
+ * Whether resolvectl says a link is eligible as the default DNS route.
+ *
+ * Recent systemd prints a "Default Route:" line. Older versions, including the
+ * one in Ubuntu 24.04, only have the DefaultRoute flag among the protocols.
+ * Undefined when neither is there, which says nothing about the link.
+ */
+function defaultRouteOf(status: string): boolean | undefined {
+  const line = parseResolvectlField(status, 'Default Route')[0]?.toLowerCase();
+  if (line === 'yes') return true;
+  if (line === 'no') return false;
+
+  const protocols = parseResolvectlField(status, 'Protocols');
+  if (protocols.includes('+DefaultRoute')) return true;
+  if (protocols.includes('-DefaultRoute')) return false;
+  return undefined;
 }
 
 /** Is this interface present on the system? */
@@ -427,7 +452,10 @@ export async function liveChecks(
 
   // ---- servers: compare against what we asked for ------------------------
   const actualServers = parseResolvectlField(status, 'DNS Servers');
-  const missingServers = record.dnsServers.filter((server) => !actualServers.includes(server));
+  const attached = new Set(actualServers.map(resolverAddress));
+  const missingServers = record.dnsServers.filter(
+    (server) => !attached.has(resolverAddress(server)),
+  );
 
   if (actualServers.length === 0) {
     checks.push({
@@ -485,7 +513,7 @@ export async function liveChecks(
   }
 
   // ---- scope: ~. and DefaultRoute are different things -------------------
-  const defaultRoute = parseResolvectlField(status, 'Default Route')[0]?.toLowerCase();
+  const defaultRoute = defaultRouteOf(status);
 
   if (routesEverything) {
     // `~.` makes this link preferred for every name not claimed by a more
@@ -498,7 +526,13 @@ export async function liveChecks(
         ? {}
         : { fix: 'Reconnect without --dns-all to restrict the VPN to the profile suffixes.' }),
     });
-  } else if (defaultRoute === 'no') {
+  } else if (defaultRoute === undefined) {
+    checks.push({
+      status: 'skip',
+      label: 'could not tell whether the VPN is eligible as the default DNS route',
+      detail: 'this version of resolvectl does not say',
+    });
+  } else if (!defaultRoute) {
     checks.push({
       status: 'ok',
       label: 'the VPN is not eligible as the default DNS route',
@@ -507,7 +541,6 @@ export async function liveChecks(
     checks.push({
       status: 'warn',
       label: 'the VPN interface is eligible as the default DNS route',
-      detail: `Default Route: ${defaultRoute ?? 'unknown'}`,
       fix:
         'Names matching no other routing domain may go to the VPN resolvers.\n' +
         `    Fix: sudo resolvectl default-route ${interfaceName} no`,
