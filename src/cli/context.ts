@@ -48,6 +48,11 @@ export function repoRoot(): string | undefined {
   }
 }
 
+export interface ContextOptions extends GlobalOptions {
+  /** Have sudo ask through SUDO_ASKPASS rather than the terminal. */
+  readonly askpass?: boolean;
+}
+
 export interface GlobalOptions {
   readonly verbose?: boolean;
   readonly quiet?: boolean;
@@ -62,7 +67,7 @@ export interface CommandContext {
   readonly repoRoot: string | undefined;
 }
 
-export function createContext(options: GlobalOptions = {}): CommandContext {
+export function createContext(options: ContextOptions = {}): CommandContext {
   const ui = new Ui({
     ...(options.quiet !== undefined ? { quiet: options.quiet } : {}),
     ...(options.verbose !== undefined ? { verbose: options.verbose } : {}),
@@ -73,7 +78,7 @@ export function createContext(options: GlobalOptions = {}): CommandContext {
     ui,
     paths,
     runner: new SystemCommandRunner(),
-    elevator: new Elevator(),
+    elevator: new Elevator({ askpass: options.askpass ?? false }),
     session: new SessionStore(paths.sessionFile),
     repoRoot: repoRoot(),
   };

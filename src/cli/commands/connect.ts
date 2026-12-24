@@ -26,7 +26,7 @@ import {
   createContext,
   createDnsConfigurator,
   loadProfile,
-  type GlobalOptions,
+  type ContextOptions,
 } from '../context.ts';
 import { handleInterrupts } from '../interrupt.ts';
 import type { Ui } from '../ui.ts';
@@ -48,7 +48,7 @@ function reportResidue(ui: Ui): void {
   ui.hint('Run `openp2s disconnect` again, or `openp2s status` to see what remains.');
 }
 
-export interface ConnectOptions extends GlobalOptions {
+export interface ConnectOptions extends ContextOptions {
   readonly ca?: string;
   readonly clientId?: string;
   /** Which interactive sign-in flow to use. */
@@ -89,6 +89,14 @@ export async function connectCommand(
   profilePath: string,
   options: ConnectOptions = {},
 ): Promise<number> {
+  if (options.askpass && !process.env['SUDO_ASKPASS']) {
+    throw new OpenP2SError(
+      '--askpass needs SUDO_ASKPASS to name a program that asks for a password',
+      {
+        hint: 'For example: SUDO_ASKPASS=/usr/bin/ssh-askpass openp2s connect <profile> --askpass',
+      },
+    );
+  }
   const context = createContext(options);
   const { paths } = context;
 
