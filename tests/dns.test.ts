@@ -236,6 +236,12 @@ describe('SystemdResolvedConfigurator.revert', () => {
     assert.deepEqual(runner.calls, []);
   });
 
+  it('targets the recorded index even if sudo has to wait for a password', async () => {
+    const runner = new RecordingCommandRunner();
+    assert.equal(await makeConfigurator(runner, 1000).revert('tun0', 7), true);
+    assert.deepEqual(runner.commandLines, [`sudo -- ${RESOLVECTL} revert 7`]);
+  });
+
   it('reverts by name when the session recorded no index', async () => {
     const runner = new RecordingCommandRunner();
     assert.equal(await makeConfigurator(runner).revert('tun0'), true);

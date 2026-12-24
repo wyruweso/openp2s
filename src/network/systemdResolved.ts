@@ -112,7 +112,8 @@ export class SystemdResolvedConfigurator implements DnsConfigurator {
     if (!this.isStillThere(interfaceName, index)) return false;
 
     try {
-      await this.resolvectlRun(['revert', interfaceName]);
+      // The name can be reused while sudo waits for a password.
+      await this.resolvectlRun(['revert', index?.toString() ?? interfaceName]);
       return true;
     } catch (error) {
       // It may have gone in the meantime.
