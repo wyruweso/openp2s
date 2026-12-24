@@ -99,18 +99,30 @@ function routeDirectives(profile: AzureVpnProfile, guardGateway: boolean): strin
   ];
 }
 
-/** How a gateway asks for all traffic, as the prefixes pull-filter matches. */
-const DEFAULT_ROUTE_OPTIONS = [
+// pull-filter uses the first matching string prefix. Accept longer IPv6
+// prefixes first so, for example, ignoring 2000::/3 keeps 2000::/32.
+const DEFAULT_ROUTE_FILTERS = [
   'redirect-gateway',
-  'route 0.0.0.0 ',
+  'route 0.0.0.0 0.0.0.0',
+  'route 0.0.0.0 128.0.0.0',
   'route 128.0.0.0 128.0.0.0',
-  'route-ipv6 ::/',
+  'route-ipv6 ::/0',
+  'route-ipv6 ::/1',
   'route-ipv6 2000::/3',
   'route-ipv6 8000::/1',
-];
+].flatMap((prefix) => {
+  const ignore = { action: 'ignore', prefix };
+  if (!prefix.startsWith('route-ipv6 ') || prefix.endsWith('/0')) return [ignore];
+  return [
+    ...Array.from({ length: 10 }, (_, digit) => ({ action: 'accept', prefix: prefix + digit })),
+    ignore,
+  ];
+});
 
 export function isDefaultRoute(pushedOption: string): boolean {
-  return DEFAULT_ROUTE_OPTIONS.some((prefix) => pushedOption.startsWith(prefix));
+  return (
+    DEFAULT_ROUTE_FILTERS.find(({ prefix }) => pushedOption.startsWith(prefix))?.action === 'ignore'
+  );
 }
 
 /** The profile without included routes so wide that they mean all traffic. */
@@ -118,7 +130,9 @@ export function withoutDefaultRoutes(profile: AzureVpnProfile): AzureVpnProfile 
   return {
     ...profile,
     includeRoutes: profile.includeRoutes.filter(
-      ({ family, prefixLength }) => prefixLength > (family === 6 ? 3 : 1),
+      ({ family, prefixLength, address }) =>
+        prefixLength > 1 &&
+        !(family === 6 && prefixLength === 3 && /^[23][\da-f]{3}:/i.test(address)),
     ),
   };
 }
@@ -324,7 +338,10 @@ export function renderOpenVpnConfig(options: RenderOptions): string {
   }
 
   if (options.noDefaultRoute) {
-    lines.push('', ...DEFAULT_ROUTE_OPTIONS.map((prefix) => `pull-filter ignore "${prefix}"`));
+    lines.push(
+      '',
+      ...DEFAULT_ROUTE_FILTERS.map(({ action, prefix }) => `pull-filter ${action} "${prefix}"`),
+    );
   }
 
   if (options.probe) {

@@ -1184,7 +1184,11 @@ describe('a tunnel that drops and comes back', () => {
 
     assert.ok(record.pushedRoutes.includes('route 10.20.0.0 255.255.0.0'));
     assert.ok(!record.pushedRoutes.some((route) => route.startsWith('route 0.0.0.0')));
-    assert.match(config, /^pull-filter ignore "route 0\.0\.0\.0 "$/m);
+    assert.match(config, /^pull-filter ignore "route 0\.0\.0\.0 0\.0\.0\.0"$/m);
+    assert.match(
+      config,
+      /pull-filter accept "route-ipv6 2000::\/32".*pull-filter ignore "route-ipv6 2000::\/3"/s,
+    );
   });
 
   it('says which excluded networks it cannot keep outside the VPN', async () => {

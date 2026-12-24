@@ -21,7 +21,12 @@ describe('--no-default-route', () => {
     }
     for (const option of [
       'route 10.0.0.0 255.0.0.0',
+      'route 0.0.0.0 192.0.0.0',
       'route 128.0.0.0 255.0.0.0',
+      'route-ipv6 ::/64',
+      'route-ipv6 ::/128',
+      'route-ipv6 2000::/32',
+      'route-ipv6 8000::/16',
       'route-ipv6 fd00::/8',
     ]) {
       assert.equal(isDefaultRoute(option), false, option);
@@ -37,12 +42,14 @@ describe('--no-default-route', () => {
       route('0.0.0.0', 0, 4),
       route('128.0.0.0', 1, 4),
       route('::', 0, 6),
+      route('2000::', 3, 6),
+      route('4000::', 2, 6),
       route('10.0.0.0', 8, 4),
       route('fd00::', 8, 6),
     ];
     assert.deepEqual(
       withoutDefaultRoutes({ ...profile, includeRoutes }).includeRoutes.map(({ cidr }) => cidr),
-      ['10.0.0.0/8', 'fd00::/8'],
+      ['4000::/2', '10.0.0.0/8', 'fd00::/8'],
     );
   });
 });
