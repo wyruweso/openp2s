@@ -148,6 +148,12 @@ describe('parseResolvectlField', () => {
     assert.deepEqual(parseResolvectlField(MULTIPLE, 'Default Route'), ['no']);
   });
 
+  it('keeps wrapped IPv6 addresses that start with letters', () => {
+    const status =
+      ' DNS Servers: ::1\n              FDAB::53\n              FACE:1::2\n DNS Domain: ~corp';
+    assert.deepEqual(parseResolvectlField(status, 'DNS Servers'), ['::1', 'FDAB::53', 'FACE:1::2']);
+  });
+
   it('recognises the route-everything domain', () => {
     assert.deepEqual(parseResolvectlField(ROUTES_EVERYTHING, 'DNS Domain'), ['~.']);
   });
@@ -276,6 +282,16 @@ describe('doctor: live DNS checks', () => {
     assert.equal(check(checks, /DNS servers are attached/).status, 'ok');
     assert.equal(check(checks, /routing domains are installed/).status, 'ok');
     assert.equal(check(checks, /not eligible as the default DNS route/).status, 'ok');
+  });
+
+  it('recognises the same IPv6 resolver in compressed form', async () => {
+    const { context } = liveContext({
+      interfaceExists: true,
+      status: HEALTHY_STATUS.replace('10.10.0.4', 'fdab::53'),
+    });
+    await writeLiveSession({ dnsServers: ['FDAB:0:0:0:0:0:0:0053'] });
+    const checks = await liveChecks(context, undefined, undefined);
+    assert.equal(check(checks, /DNS servers are attached/).status, 'ok');
   });
 
   it('fails when a resolver is attached but not the one the profile requires', async () => {
