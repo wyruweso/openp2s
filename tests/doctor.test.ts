@@ -394,6 +394,16 @@ describe('doctor: live state that is not a DNS problem', () => {
     assert.equal(checks.length, 1);
   });
 
+  it('keeps both recovery commands on the named connection', async () => {
+    const { context } = liveContext({ interfaceExists: false });
+    await writeLiveSession({});
+    const checks = await liveChecks({ ...context, connectionName: 'work' }, undefined, undefined);
+    assert.equal(
+      check(checks, /does not exist/).fix,
+      'openp2s disconnect --name work && openp2s connect <profile> --name work',
+    );
+  });
+
   it('fails, and stops, when the interface is gone although OpenVPN runs', async () => {
     // A live pid is not a working tunnel: OpenVPN keeps retrying after a
     // dropped connection, carrying no traffic. Checking DNS on a link that

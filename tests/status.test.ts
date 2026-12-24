@@ -256,6 +256,28 @@ describe('named connections', () => {
     );
   });
 
+  it('identifies pending connections in the text listing', () => {
+    const dir = join(runtimeDir, 'openp2s/named/client');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(dir, 'connect.lock'),
+      JSON.stringify({ pid: process.pid, startTime: processStartTime(process.pid) }),
+    );
+    assert.match(status(['--all']).stdout, /Connecting.*Name:\s+client/s);
+  });
+
+  it('still lists live connections when another session cannot be read', () => {
+    writeSession({ profileName: 'Work' });
+    mkdirSync(join(runtimeDir, 'openp2s/named/broken/session.json'), { recursive: true });
+    const { code, stdout, stderr } = status(['--all', '--json']);
+    assert.equal(code, 0);
+    assert.match(stderr, /broken.*could not read/);
+    assert.deepEqual(
+      (JSON.parse(stdout) as { profile: string }[]).map((entry) => entry.profile),
+      ['Work'],
+    );
+  });
+
   it('refuses a name that could leave the runtime directory', () => {
     for (const bad of ['../x', 'a/b', '', '-x']) {
       assert.match(status([`--name=${bad}`]).stderr, /invalid connection name/, bad);

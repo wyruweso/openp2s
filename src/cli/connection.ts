@@ -58,6 +58,7 @@ import { ensurePrivateDir, type OpenP2SPaths } from '../platform/paths.ts';
 import type { Elevator } from '../platform/privilege.ts';
 import { processStartTime } from '../platform/lock.ts';
 import { SessionStore, type SessionRecord } from '../platform/session.ts';
+import { commandFor } from './context.ts';
 import { teardownConnection, type TeardownResult } from './teardown.ts';
 
 export interface ConnectionEvents {
@@ -73,6 +74,7 @@ export interface ConnectionOptions {
   readonly profile: AzureVpnProfile;
   /** Where it was read from, for the session record. */
   readonly profilePath?: string;
+  readonly connectionName?: string;
   readonly paths: OpenP2SPaths;
   readonly binary: OpenVpnBinary;
   readonly caPath: string;
@@ -665,7 +667,7 @@ export class Connection {
 
       await this.session.write(record);
       this.options.events?.onWarning?.(
-        'a session record was kept so `openp2s disconnect` can finish the cleanup',
+        `a session record was kept so \`${commandFor('disconnect', this.options.connectionName)}\` can finish the cleanup`,
       );
     } catch (error) {
       // Nothing else to try, and cleanup must not fail. Say so, because the

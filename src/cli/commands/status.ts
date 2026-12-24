@@ -176,7 +176,7 @@ function describe({ name, record, lock }: KnownConnection): StatusResult {
 
 /** Point at the other connections, since the unnamed one is not the whole story. */
 export async function hintOthers(ui: Ui, name: string | undefined): Promise<void> {
-  const others = (await knownConnections())
+  const others = (await knownConnections(ui))
     .filter((connection) => connection.name !== name)
     .map(describe)
     .filter((result) => result.state !== 'disconnected')
@@ -194,7 +194,7 @@ export async function statusCommand(options: StatusOptions = {}): Promise<number
   const { ui } = context;
 
   if (options.all) {
-    const results = (await knownConnections())
+    const results = (await knownConnections(ui))
       .map(describe)
       .filter((result) => result.state !== 'disconnected');
     if (options.json) {
@@ -235,6 +235,7 @@ function print(ui: Ui, result: StatusResult): void {
 
     case 'connecting':
       ui.heading('Connecting');
+      ui.fields([['Name', name]]);
       ui.line();
       ui.line('Signing in, or waiting for the gateway. Not connected yet.');
       return;
@@ -252,6 +253,7 @@ function print(ui: Ui, result: StatusResult): void {
 
     case 'disconnecting':
       ui.heading('Disconnecting');
+      ui.fields([['Name', name]]);
       ui.line();
       ui.line('A disconnect was requested; OpenVPN has not exited yet.');
       ui.hint(

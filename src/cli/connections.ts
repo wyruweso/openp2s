@@ -1,8 +1,10 @@
 /** Looking at every connection of this user, the unnamed one and those with a --name. */
 
+import { describeError } from '../errors.ts';
 import { ConnectionLock, isProcessAlive } from '../platform/lock.ts';
 import { connectionNames, namedPaths, resolvePaths } from '../platform/paths.ts';
 import { SessionStore, type SessionRecord } from '../platform/session.ts';
+import type { Ui } from './ui.ts';
 
 export interface KnownConnection {
   readonly name: string | undefined;
@@ -10,18 +12,23 @@ export interface KnownConnection {
   readonly lock: ConnectionLock;
 }
 
-export async function knownConnections(): Promise<KnownConnection[]> {
+export async function knownConnections(ui: Ui): Promise<KnownConnection[]> {
   const base = resolvePaths();
-  return await Promise.all(
-    [undefined, ...connectionNames(base)].map(async (name) => {
-      const paths = name === undefined ? base : namedPaths(base, name);
-      return {
+  const connections: KnownConnection[] = [];
+  for (const name of [undefined, ...connectionNames(base)]) {
+    const paths = name === undefined ? base : namedPaths(base, name);
+    try {
+      connections.push({
         name,
         record: await new SessionStore(paths.sessionFile).read(),
         lock: new ConnectionLock(paths.lockFile),
-      };
-    }),
-  );
+      });
+    } catch (error) {
+      // A warning about another connection must never abort a live tunnel.
+      ui.warn(`${name ?? 'unnamed connection'}: ${describeError(error)}`);
+    }
+  }
+  return connections;
 }
 
 /** "10.0.0.0/8" from "route 10.0.0.0 255.0.0.0", so both kinds of route compare. */
@@ -51,9 +58,7 @@ export function overlaps(
     const theirs = new Set(routesOf(other.record));
     const routes = [...new Set(routesOf(record))].filter((route) => theirs.has(route));
     if (routes.length > 0) {
-      warnings.push(
-        `${who} also has the route to ${routes.join(', ')}; this one now gets that traffic`,
-      );
+      warnings.push(`${who} also has the route to ${routes.join(', ')}`);
     }
     const domains = record.dnsDomains.filter((domain) => other.record?.dnsDomains.includes(domain));
     if (domains.length > 0) {

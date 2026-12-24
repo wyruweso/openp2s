@@ -246,8 +246,8 @@ openp2s status --all
 openp2s disconnect --name client
 ```
 
-Each has its own interface, routes and split DNS. If two of them claim the same
-network, the one that connected last gets its traffic, and OpenP2S says so.
+Each has its own interface, routes and split DNS. OpenP2S warns when two
+connections claim the same network or DNS suffix.
 
 ## Troubleshooting
 

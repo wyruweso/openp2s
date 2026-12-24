@@ -398,7 +398,7 @@ export async function liveChecks(
     checks.push({
       status: 'fail',
       label: `${interfaceName} does not exist, although OpenVPN is running`,
-      fix: 'The tunnel is not usable. Reconnect: openp2s disconnect && openp2s connect <profile>',
+      fix: `${commandFor('disconnect', context.connectionName)} && ${commandFor('connect <profile>', context.connectionName)}`,
     });
     return checks;
   } else {

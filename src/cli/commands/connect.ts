@@ -239,7 +239,7 @@ async function runConnect(
         'Private Link.\n\n' +
         'Start it:      sudo systemctl enable --now systemd-resolved\n' +
         'On Debian, install it first:  sudo apt install systemd-resolved\n' +
-        'Or connect without DNS configuration:  openp2s connect <profile> --no-dns',
+        `Or connect without DNS configuration:  ${commandFor('connect <profile>', options.name)} --no-dns`,
     });
   }
 
@@ -262,6 +262,7 @@ async function runConnect(
   const connection = new Connection({
     profile,
     profilePath: resolve(profilePath),
+    ...(options.name ? { connectionName: options.name } : {}),
     paths,
     binary,
     caPath: ca.path,
@@ -357,7 +358,8 @@ async function runConnect(
     ],
   ]);
   ui.line();
-  for (const warning of overlaps(record, options.name, await knownConnections())) ui.warn(warning);
+  for (const warning of overlaps(record, options.name, await knownConnections(ui)))
+    ui.warn(warning);
   ui.line('Press Ctrl+C to disconnect.');
 
   // Hold the foreground until openvpn exits, whether that is because the user
