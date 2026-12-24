@@ -3,7 +3,7 @@
 import { OpenP2SError } from '../../errors.ts';
 import type { TokenCacheStore } from './store.ts';
 
-export const TOKEN_STORE_MODES = ['file', 'keyring', 'memory'] as const;
+export const TOKEN_STORE_MODES = ['file', 'keyring', 'systemd-creds', 'memory'] as const;
 export type TokenStoreMode = (typeof TOKEN_STORE_MODES)[number];
 
 export const KEYRING_LOCATION = 'system keyring (Secret Service)';
@@ -41,7 +41,7 @@ export class MemoryTokenCacheStore implements TokenCacheStore {
   }
 }
 
-/** The keyring, moving over any session still held by the file store. */
+/** An encrypted store, moving over any session still held by the file store. */
 export class MigratingTokenCacheStore implements TokenCacheStore {
   private readonly primary: TokenCacheStore;
   private readonly legacy: TokenCacheStore;
@@ -91,6 +91,7 @@ export interface ChooseTokenStoreOptions {
   readonly mode: TokenStoreMode;
   readonly keyring: () => TokenCacheStore;
   readonly keyringAvailable: () => Promise<boolean>;
+  readonly systemdCreds: () => TokenCacheStore;
   readonly file: () => TokenCacheStore;
   readonly fileLocation: string;
 }
@@ -103,6 +104,12 @@ export async function chooseTokenStore(
   }
   if (options.mode === 'memory') {
     return { store: new MemoryTokenCacheStore(), location: MEMORY_LOCATION };
+  }
+  if (options.mode === 'systemd-creds') {
+    return {
+      store: new MigratingTokenCacheStore(options.systemdCreds(), options.file()),
+      location: `${options.fileLocation} (encrypted by systemd-creds)`,
+    };
   }
 
   if (!(await options.keyringAvailable())) {

@@ -33,6 +33,9 @@ reboot. Remove it with `openp2s auth clear`.
 - `file` (the default): the `0600` file.
 - `keyring`: the system keyring, such as GNOME Keyring or KWallet. If none is
   available, OpenP2S stops rather than write the file.
+- `systemd-creds`: a file encrypted with `systemd-creds --user`, for a machine
+  with no desktop. The key is bound to your user and the machine, so a copy of the
+  file is useless elsewhere. It needs systemd 256 or later.
 - `memory`: nothing is kept, and every connect signs in again.
 
 Set it for every `openp2s` command, for example in your shell profile, so that
@@ -90,6 +93,24 @@ config or an OpenVPN bug can reach. It is still network administration: do not
 add a passwordless `sudo` rule, because a rule for `setpriv` is a rule for root.
 
 Per-link DNS is set with `resolvectl` through `sudo`.
+
+Each per-link DNS call is first made as you, with `resolvectl --no-ask-password`.
+systemd-resolved checks it with polkit, so an administrator can allow exactly
+those actions (`org.freedesktop.resolve1.set-dns-servers`, `set-domains`,
+`set-default-route` and `revert`) for one user, and a reconnect then needs no
+password. Without such a rule the call is refused at once, without a prompt,
+and OpenP2S uses `sudo` as before. It needs systemd 256 or later. For example, in
+`/etc/polkit-1/rules.d/50-openp2s.rules`:
+
+```js
+polkit.addRule(function (action, subject) {
+  var allowed = ['set-dns-servers', 'set-domains', 'set-default-route', 'revert'];
+  var name = action.id.replace('org.freedesktop.resolve1.', '');
+  if (subject.user === 'alice' && allowed.indexOf(name) >= 0) {
+    return polkit.Result.YES;
+  }
+});
+```
 
 `sudo openp2s ...` is refused. Running the whole client as root would mean a
 root process creating and inspecting files inside directories you control,
@@ -164,7 +185,8 @@ does not defend against code already running as you.
 By default the token cache is a `0600` file that is not encrypted at rest, so it
 is readable by anything that can read your home directory — including a backup of
 it. With `OPENP2S_TOKEN_STORE=keyring` it is encrypted at rest instead, but while
-the keyring is unlocked, code running as you can still ask for it.
+the keyring is unlocked, code running as you can still ask for it. The same goes
+for `systemd-creds`, which protects a copied disk or backup, not a live account.
 
 ## Reporting vulnerabilities
 

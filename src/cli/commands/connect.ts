@@ -17,6 +17,7 @@ import {
 } from '../../openvpn/ca.ts';
 import { locateOpenVpnBinary, requireLoadableBinary } from '../../openvpn/binary.ts';
 import { requireCertificateName } from '../../openvpn/certificateName.ts';
+import { withoutDefaultRoutes } from '../../openvpn/config.ts';
 import { isSystemdResolvedActive } from '../../network/systemdResolved.ts';
 import { ConnectionLock } from '../../platform/lock.ts';
 import { ensurePrivateDir } from '../../platform/paths.ts';
@@ -27,8 +28,9 @@ import {
   createContext,
   createDnsConfigurator,
   loadProfile,
-  type GlobalOptions,
+  type ContextOptions,
 } from '../context.ts';
+import { handleInterrupts } from '../interrupt.ts';
 import type { Ui } from '../ui.ts';
 
 /**
@@ -48,18 +50,21 @@ function reportResidue(ui: Ui): void {
   ui.hint('Run `openp2s disconnect` again, or `openp2s status` to see what remains.');
 }
 
-export interface ConnectOptions extends GlobalOptions {
+export interface ConnectOptions extends ContextOptions {
   readonly ca?: string;
   readonly clientId?: string;
   /** Which interactive sign-in flow to use. */
   readonly authFlow?: InteractiveFlow;
   readonly scope?: string;
+  /** Renew the cached session silently or fail; never start a sign-in. */
+  readonly nonInteractive?: boolean;
   readonly openvpnBinary?: string;
   /**
    * Proceed with an OpenVPN whose capabilities cannot be established.
    *
    * Without BUILDINFO beside it, OpenP2S cannot know its USER_PASS_LEN, and a
-   * stock build truncates the Entra token silently.
+   * stock build truncates the Entra token silently. So the size check that would
+   * catch that is skipped, with a warning.
    */
   readonly allowUnsupportedOpenvpn?: boolean;
   /**
@@ -78,6 +83,8 @@ export interface ConnectOptions extends GlobalOptions {
    * buffer sizes are required. See README.md.
    */
   readonly azureCompat?: boolean;
+  /** Keep the default route outside the VPN, whatever the gateway or profile says. */
+  readonly noDefaultRoute?: boolean;
   /** Route every DNS query over the VPN. Explicit request only. */
   readonly dnsAll?: boolean;
   readonly dnsDomains?: readonly string[];
@@ -88,6 +95,14 @@ export async function connectCommand(
   profilePath: string,
   options: ConnectOptions = {},
 ): Promise<number> {
+  if (options.askpass && !process.env['SUDO_ASKPASS']) {
+    throw new OpenP2SError(
+      '--askpass needs SUDO_ASKPASS to name a program that asks for a password',
+      {
+        hint: 'For example: SUDO_ASKPASS=/usr/bin/ssh-askpass openp2s connect <profile> --askpass',
+      },
+    );
+  }
   const context = createContext(options);
   const { paths } = context;
 
@@ -137,7 +152,8 @@ async function runConnect(
     await context.session.clear();
   }
 
-  const profile = await loadProfile(profilePath);
+  const loaded = await loadProfile(profilePath);
+  const profile = options.noDefaultRoute ? withoutDefaultRoutes(loaded) : loaded;
   const binary = locateOpenVpnBinary({
     repoRoot: context.repoRoot,
     ...(options.openvpnBinary ? { override: options.openvpnBinary } : {}),
@@ -149,11 +165,11 @@ async function runConnect(
   // distribution's own OpenVPN. Its USER_PASS_LEN would then be 128, the
   // token would be truncated, and the gateway would reject a credential that
   // looked fine on this side. Refuse rather than guess.
-  if (!binary.provenanceKnown && !options.allowUnsupportedOpenvpn) {
+  if (binary.userPassLen === undefined && !options.allowUnsupportedOpenvpn) {
     throw new OpenP2SError(`cannot establish what ${binary.path} is`, {
       hint:
-        'No BUILDINFO was found beside it, so its USER_PASS_LEN and patch\n' +
-        'stack are unknown. A stock OpenVPN truncates the Entra access token\n' +
+        'No matching BUILDINFO gives a valid USER_PASS_LEN for this binary.\n' +
+        'A stock OpenVPN truncates the Entra access token\n' +
         'and the gateway rejects it, which looks like a server fault.\n\n' +
         'Use the binary from scripts/build-openvpn.sh or the openp2s package,\n' +
         'or pass --allow-unsupported-openvpn to try anyway.',
@@ -250,6 +266,7 @@ async function runConnect(
     ...(options.clientId ? { clientId: options.clientId } : {}),
     ...(options.authFlow ? { flow: options.authFlow } : {}),
     ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.nonInteractive ? { nonInteractive: true } : {}),
   });
 
   const connection = new Connection({
@@ -266,10 +283,13 @@ async function runConnect(
     verb: ui.isVerbose ? 4 : 3,
     verifyName: certificateName,
     ...(options.azureCompat ? { azureCompat: true } : {}),
+    ...(options.noDefaultRoute ? { noDefaultRoute: true } : {}),
     ...(skipDns ? { skipDns: true } : {}),
     ...(options.dnsAll ? { dnsAllDomains: true } : {}),
     ...(options.dnsDomains ? { extraDnsDomains: options.dnsDomains } : {}),
-    credentialLimits: { userPassLen: binary.userPassLen },
+    // Unknown only with --allow-unsupported-openvpn: anything else was refused above.
+    credentialLimits:
+      binary.userPassLen === undefined ? 'unknown' : { userPassLen: binary.userPassLen },
     events: {
       onAuthenticated: (outcome) => {
         ui.ok(
@@ -314,7 +334,6 @@ async function runConnect(
     return 0;
   };
   const shutdown = (signal: NodeJS.Signals): void => {
-    if (stopping) return;
     stopping = stop(signal).catch(() => {
       lock.release();
       return 1;
@@ -323,9 +342,16 @@ async function runConnect(
     void stopping.then((code) => process.exit(code));
   };
 
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
-  process.once('SIGHUP', shutdown);
+  handleInterrupts(process, {
+    begin: shutdown,
+    acknowledge: (seconds) =>
+      ui.line(`Still disconnecting. If this hangs, Ctrl+C will quit in ${seconds}s.`),
+    quit: () => {
+      ui.warn('quitting before the disconnect finished; OpenVPN may still be running');
+      ui.hint('Run `openp2s disconnect` to finish it, or `openp2s status` to see what remains.');
+      process.exit(TEARDOWN_INCOMPLETE_EXIT);
+    },
+  });
   // Sent by `openp2s reconnect`.
   process.on('SIGUSR2', () => connection.requestReconnect());
 
@@ -335,6 +361,9 @@ async function runConnect(
   } catch (error) {
     // Stopping OpenVPN makes connect() fail too; that is not worth reporting.
     if (stopping) return await stopping;
+    if (options.nonInteractive && connection.renewalError && !connection.hasResidue) {
+      throw connection.renewalError;
+    }
     throw error;
   }
 
@@ -376,6 +405,10 @@ async function runConnect(
     ui.line();
     ui.ok('Disconnected');
     return 0;
+  }
+
+  if (options.nonInteractive && connection.renewalError && !connection.hasResidue) {
+    return connection.renewalError.exitCode;
   }
 
   ui.line();

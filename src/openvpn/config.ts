@@ -14,6 +14,7 @@
  *   - any TLS key logging directive.
  */
 
+import { BlockList } from 'node:net';
 import { azureCompatDirectives } from './azureCompat.ts';
 import { OpenP2SError } from '../errors.ts';
 import { toOpenVpnStaticKey } from '../profile/serversecret.ts';
@@ -99,6 +100,47 @@ function routeDirectives(profile: AzureVpnProfile, guardGateway: boolean): strin
   ];
 }
 
+// pull-filter uses the first matching string prefix. Accept longer IPv6
+// prefixes first so, for example, ignoring 2000::/3 keeps 2000::/32.
+const DEFAULT_ROUTE_FILTERS = [
+  'redirect-gateway',
+  'route 0.0.0.0 0.0.0.0',
+  'route 0.0.0.0 128.0.0.0',
+  'route 128.0.0.0 128.0.0.0',
+  'route-ipv6 ::/0',
+  'route-ipv6 ::/1',
+  'route-ipv6 2000::/3',
+  'route-ipv6 8000::/1',
+].flatMap((prefix) => {
+  const ignore = { action: 'ignore', prefix };
+  if (!prefix.startsWith('route-ipv6 ') || prefix.endsWith('/0')) return [ignore];
+  return [
+    ...Array.from({ length: 10 }, (_, digit) => ({ action: 'accept', prefix: prefix + digit })),
+    ignore,
+  ];
+});
+
+export function isDefaultRoute(pushedOption: string): boolean {
+  return (
+    DEFAULT_ROUTE_FILTERS.find(({ prefix }) => pushedOption.startsWith(prefix))?.action === 'ignore'
+  );
+}
+
+const globalUnicast = new BlockList();
+globalUnicast.addSubnet('2000::', 3, 'ipv6');
+
+/** The profile without included routes so wide that they mean all traffic. */
+export function withoutDefaultRoutes(profile: AzureVpnProfile): AzureVpnProfile {
+  return {
+    ...profile,
+    includeRoutes: profile.includeRoutes.filter(
+      ({ family, prefixLength, address }) =>
+        prefixLength > 1 &&
+        !(family === 6 && prefixLength === 3 && globalUnicast.check(address, 'ipv6')),
+    ),
+  };
+}
+
 export type CredentialDelivery =
   | { readonly kind: 'management'; readonly socketPath: string }
   | { readonly kind: 'file'; readonly path: string }
@@ -139,6 +181,8 @@ export interface RenderOptions {
   readonly keepLink?: boolean;
   /** Keep the connection to the gateway outside the tunnel, whatever is pushed. */
   readonly guardGateway?: boolean;
+  /** Ignore a default route the gateway pushes. */
+  readonly noDefaultRoute?: boolean;
   /**
    * Probe mode: `dev null`, `route-noexec`, `ifconfig-noexec`, so the run
    * cannot touch the host whatever uid it has. Everything a probe measures is
@@ -295,6 +339,13 @@ export function renderOpenVpnConfig(options: RenderOptions): string {
   const routes = options.probe ? [] : routeDirectives(profile, options.guardGateway ?? false);
   if (routes.length > 0) {
     lines.push('', '# Routes from the profile; the gateway pushes its own.', ...routes);
+  }
+
+  if (options.noDefaultRoute) {
+    lines.push(
+      '',
+      ...DEFAULT_ROUTE_FILTERS.map(({ action, prefix }) => `pull-filter ${action} "${prefix}"`),
+    );
   }
 
   if (options.probe) {

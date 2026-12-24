@@ -25,6 +25,7 @@ import {
   type OpenVpnBinary,
 } from '../../openvpn/binary.ts';
 import { resolveCertificateName } from '../../openvpn/certificateName.ts';
+import { STOCK_USER_PASS_LEN, type CredentialLimits } from '../../auth/tokenLimits.ts';
 import { resolveCaPath } from '../../openvpn/ca.ts';
 import { CONNECTION_STAGES, stageRank, type ConnectionStage } from '../../openvpn/process.ts';
 import type { DnsConfigurator } from '../../network/dns.ts';
@@ -39,8 +40,8 @@ const NO_DNS: DnsConfigurator = {
   configure(): Promise<void> {
     return Promise.reject(new OpenP2SError('probe mode must never configure DNS'));
   },
-  revert(): Promise<void> {
-    return Promise.resolve();
+  revert(): Promise<boolean> {
+    return Promise.resolve(false);
   },
 };
 
@@ -104,7 +105,8 @@ interface ProbeReport {
     readonly patchStack: string | null;
     readonly patchSha256: string | null;
     readonly binarySha256: string | null;
-    readonly userPassLen: number;
+    /** Null when the build is unknown. */
+    readonly userPassLen: number | null;
     readonly provenanceKnown: boolean;
   } | null;
   readonly ca: { readonly pinned: boolean } | null;
@@ -117,7 +119,7 @@ function provenanceOf(binary: OpenVpnBinary): ProbeReport['openvpn'] {
     patchStack: binary.patchStack ?? null,
     patchSha256: binary.patchSha256 ?? null,
     binarySha256: binary.binarySha256 ?? null,
-    userPassLen: binary.userPassLen,
+    userPassLen: binary.userPassLen ?? null,
     provenanceKnown: binary.provenanceKnown,
   };
 }
@@ -191,14 +193,19 @@ async function runProbe(
   observe(binary, ca.pinned);
   await requireLoadableBinary(binary.path, context.runner);
 
-  if (!binary.provenanceKnown && !options.json) {
+  // A probe has no option to accept an unknown limit, so it assumes the one that
+  // cannot let a truncated token through.
+  const credentialLimits: CredentialLimits =
+    binary.userPassLen === undefined
+      ? { userPassLen: STOCK_USER_PASS_LEN, assumed: true }
+      : { userPassLen: binary.userPassLen };
+
+  if (credentialLimits.assumed && !options.json) {
     // A probe is a diagnostic: trying an unknown binary is a legitimate thing
-    // to want. Say what is unknown rather than refusing. The assumed value is
-    // whatever locateOpenVpnBinary() resolved, so the message and the
-    // behaviour cannot disagree.
+    // to want. Say what is unknown rather than refusing outright.
     ui.warn(
-      `no BUILDINFO beside ${binary.path}; its USER_PASS_LEN is unknown and ` +
-        `assumed to be ${binary.userPassLen}, so a larger token will be reported as too long`,
+      `USER_PASS_LEN for ${binary.path} is unknown and ` +
+        `assumed to be ${credentialLimits.userPassLen}, so a larger token will not be sent`,
     );
   }
 
@@ -277,7 +284,7 @@ async function runProbe(
     // Noisy, but --verbose on a probe is an explicit request for detail.
     verb: ui.isVerbose ? 7 : 4,
     ...(certificateName ? { verifyName: certificateName } : {}),
-    credentialLimits: { userPassLen: binary.userPassLen },
+    credentialLimits,
     events: {
       onAuthenticated: (outcome) => {
         if (!options.json) {

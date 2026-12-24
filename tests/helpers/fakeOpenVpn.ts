@@ -138,6 +138,8 @@ export class FakeSpawner implements ProcessSpawner {
 
     if (this.options.failToSpawn) {
       const error = this.options.failToSpawn;
+      // As Node does: no process, so no pid.
+      this.process.pid = undefined;
       queueMicrotask(() => this.process.emit('error', error));
       return this.process;
     }
