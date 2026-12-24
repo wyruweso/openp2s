@@ -115,6 +115,12 @@ describe('sealing', () => {
     assert.equal(await store.load(KEY), BLOB);
   });
 
+  it('keeps concurrent writes to the same key separate', async () => {
+    await Promise.all([store.save(KEY, BLOB), store.save(KEY, BLOB)]);
+    assert.notEqual(creds.calls[0]?.args[4], creds.calls[1]?.args[4]);
+    assert.deepEqual(readdirSync(directory), [`${KEY}.cred`]);
+  });
+
   it('returns undefined for a key that was never saved', async () => {
     assert.equal(await store.load(KEY), undefined);
     assert.deepEqual(creds.calls, [], 'nothing to decrypt');
@@ -128,7 +134,10 @@ describe('sealing', () => {
     assert.equal(encrypt.options.input, BLOB);
     assert.ok(!encrypt.args.some((arg) => arg.includes('refresh-token-plaintext')));
     assert.deepEqual(encrypt.args.slice(0, 4), ['--user', 'encrypt', `--name=openp2s-${KEY}`, '-']);
-    assert.match(String(encrypt.args[4]), new RegExp(`${KEY}\\.cred\\.${process.pid}\\.tmp$`));
+    assert.match(
+      String(encrypt.args[4]),
+      new RegExp(`${KEY}\\.cred\\.${process.pid}\\.[0-9a-f]{12}\\.tmp$`),
+    );
   });
 
   it('decrypts the sealed file to stdout under the same credential name', async () => {

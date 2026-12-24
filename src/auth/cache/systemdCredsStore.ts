@@ -6,6 +6,7 @@
  * and not an error.
  */
 
+import { randomBytes } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
 import { chmod, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -131,8 +132,8 @@ export class SystemdCredsTokenCacheStore implements TokenCacheStore {
     await this.ensureDirectory();
 
     const path = this.path(key);
-    // Pid-suffixed, so two connects cannot clobber each other's temporary file.
-    const temporary = `${path}.${process.pid}.tmp`;
+    // Cache writes can overlap even within one process.
+    const temporary = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
 
     try {
       await this.credsCommand(
