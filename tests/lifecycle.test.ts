@@ -16,7 +16,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { AuthOutcome, SessionCredential, TokenSource } from '../src/auth/entra.ts';
-import { AuthError, AuthUnreachableError, NetworkError, TunnelError } from '../src/errors.ts';
+import {
+  AuthError,
+  AuthUnreachableError,
+  NetworkError,
+  SignInRequiredError,
+  TunnelError,
+} from '../src/errors.ts';
 import type { DnsConfigurator } from '../src/network/dns.ts';
 import type { OpenVpnBinary } from '../src/openvpn/binary.ts';
 import { AzureProfileParser } from '../src/profile/parser.ts';
@@ -345,7 +351,7 @@ describe('lifecycle: credential requests on a reconnect', () => {
   });
 
   it('stops OpenVPN and says why when the session cannot be renewed', async () => {
-    const auth = new FakeTokenSource(successOutcome(), new AuthError('sign-in required'));
+    const auth = new FakeTokenSource(successOutcome(), new SignInRequiredError('sign-in required'));
     const { connection, warnings } = build({ auth });
     await connection.connect();
     const openVpn = await openVpnSide();
@@ -357,6 +363,7 @@ describe('lifecycle: credential requests on a reconnect', () => {
 
     assert.equal(answers(openVpn.received), 1, 'the old token must not be sent again');
     assert.ok(warnings.some((warning) => /run connect again/.test(warning)));
+    assert.equal(connection.renewalError?.exitCode, 6);
 
     openVpn.close();
     await connection.disconnect();
@@ -401,6 +408,7 @@ describe('lifecycle: credential requests on a reconnect', () => {
 
     assert.ok(auth.silentCalls > 1);
     assert.ok(warnings.some((warning) => /no network/.test(warning)));
+    assert.equal(connection.renewalError?.exitCode, 3);
 
     openVpn.close();
     await connection.disconnect();

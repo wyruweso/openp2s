@@ -336,6 +336,9 @@ async function runConnect(
   } catch (error) {
     // Stopping OpenVPN makes connect() fail too; that is not worth reporting.
     if (stopping) return await stopping;
+    if (options.nonInteractive && connection.renewalError && !connection.hasResidue) {
+      throw connection.renewalError;
+    }
     throw error;
   }
 
@@ -377,6 +380,10 @@ async function runConnect(
     ui.line();
     ui.ok('Disconnected');
     return 0;
+  }
+
+  if (options.nonInteractive && connection.renewalError && !connection.hasResidue) {
+    return connection.renewalError.exitCode;
   }
 
   ui.line();

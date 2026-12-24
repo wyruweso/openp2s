@@ -1220,6 +1220,11 @@ describe('unattended acquisition', () => {
 describe('a reconnect that needs a person', () => {
   const SESSION = { homeAccountId: ACCOUNT.homeAccountId };
 
+  it('requires a sign-in when the cached account was removed', async () => {
+    msal.accounts = [];
+    await assert.rejects(authenticator().acquireTokenSilently(SESSION), SignInRequiredError);
+  });
+
   it('raises SignInRequiredError when the session cannot renew without one', async () => {
     msal.accounts = [ACCOUNT];
     msal.silent = new InteractionRequiredAuthError('interaction_required', 'corr');

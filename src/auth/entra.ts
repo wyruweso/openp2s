@@ -434,10 +434,15 @@ export class EntraAuthenticator implements TokenSource {
    * is a deliberate difference.
    */
   async acquireTokenSilently(session: SessionCredential): Promise<AuthOutcome> {
-    const accounts = await this.listAccounts();
+    let accounts: AccountInfo[];
+    try {
+      accounts = await this.getClient().getTokenCache().getAllAccounts();
+    } catch (error) {
+      throw new AuthError('could not read the token cache', { cause: error });
+    }
     const account = accounts.find((known) => known.homeAccountId === session.homeAccountId);
     if (!account) {
-      throw new AuthError(
+      throw this.signInRequired(
         'the account this session signed in with is no longer in the token cache',
       );
     }
