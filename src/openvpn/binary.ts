@@ -151,12 +151,15 @@ export function locateOpenVpnBinary(options: LocateOptions): OpenVpnBinary {
 
   // A BUILDINFO that names a different binary describes something else.
   const declaredSha = info['binary_sha256'];
-  const provenanceKnown =
-    Object.keys(info).length > 0 && (declaredSha === undefined || declaredSha === sha256Of(found));
+  const provenanceKnown = declaredSha !== undefined && declaredSha === sha256Of(found);
 
   // Once provenance is unknown, nothing in that BUILDINFO may be believed -
   // user_pass_len least of all.
   const trusted = provenanceKnown ? info : {};
+  // NaN or Infinity would silently pass every token size check.
+  const limit = trusted['user_pass_len'] ?? '';
+  const userPassLen =
+    /^[1-9]\d*$/.test(limit) && Number.isSafeInteger(Number(limit)) ? Number(limit) : undefined;
 
   return {
     path: found,
@@ -170,7 +173,7 @@ export function locateOpenVpnBinary(options: LocateOptions): OpenVpnBinary {
     // Never guess this for an unknown binary. Assuming 4096 would let a token
     // through that a stock build silently truncates, and assuming stock's 128
     // would refuse every token on a build that may take them.
-    userPassLen: provenanceKnown ? Number(trusted['user_pass_len'] ?? 4096) : undefined,
+    userPassLen,
     patchStack: trusted['patch_stack'],
   };
 }

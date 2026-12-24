@@ -204,7 +204,7 @@ async function runProbe(
     // A probe is a diagnostic: trying an unknown binary is a legitimate thing
     // to want. Say what is unknown rather than refusing outright.
     ui.warn(
-      `no BUILDINFO beside ${binary.path}; its USER_PASS_LEN is unknown and ` +
+      `USER_PASS_LEN for ${binary.path} is unknown and ` +
         `assumed to be ${credentialLimits.userPassLen}, so a larger token will not be sent`,
     );
   }
