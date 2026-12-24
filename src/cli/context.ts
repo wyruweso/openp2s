@@ -7,6 +7,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FileTokenCacheStore } from '../auth/cache/fileStore.ts';
@@ -18,7 +19,7 @@ import {
 import { LazyTokenCacheStore, chooseTokenStore, tokenStoreMode } from '../auth/cache/select.ts';
 import type { TokenCacheStore } from '../auth/cache/store.ts';
 import { SystemdCredsTokenCacheStore } from '../auth/cache/systemdCredsStore.ts';
-import { openInBrowser } from '../auth/browser.ts';
+import { openInBrowser, remoteSignIn } from '../auth/browser.ts';
 import type { InteractiveFlow } from '../auth/entra.ts';
 import { EntraAuthenticator } from '../auth/entra.ts';
 import { ProfileError } from '../errors.ts';
@@ -49,6 +50,11 @@ export function repoRoot(): string | undefined {
   }
 }
 
+export interface ContextOptions extends GlobalOptions {
+  /** Have sudo ask through SUDO_ASKPASS rather than the terminal. */
+  readonly askpass?: boolean;
+}
+
 export interface GlobalOptions {
   readonly verbose?: boolean;
   readonly quiet?: boolean;
@@ -63,7 +69,7 @@ export interface CommandContext {
   readonly repoRoot: string | undefined;
 }
 
-export function createContext(options: GlobalOptions = {}): CommandContext {
+export function createContext(options: ContextOptions = {}): CommandContext {
   const ui = new Ui({
     ...(options.quiet !== undefined ? { quiet: options.quiet } : {}),
     ...(options.verbose !== undefined ? { verbose: options.verbose } : {}),
@@ -74,7 +80,7 @@ export function createContext(options: GlobalOptions = {}): CommandContext {
     ui,
     paths,
     runner: new SystemCommandRunner(),
-    elevator: new Elevator(),
+    elevator: new Elevator({ askpass: options.askpass ?? false }),
     session: new SessionStore(paths.sessionFile),
     repoRoot: repoRoot(),
   };
@@ -113,6 +119,10 @@ export interface AuthOverrides {
   readonly flow?: InteractiveFlow;
   readonly clientId?: string | undefined;
   readonly scope?: string | undefined;
+  /** Renew silently or fail; never start a sign-in. */
+  readonly nonInteractive?: boolean | undefined;
+  /** Print the sign-in URL instead of opening it, for a browser on another machine. */
+  readonly noBrowser?: boolean | undefined;
 }
 
 /**
@@ -145,11 +155,16 @@ export function createAuthenticator(
     auth: resolveAuthIdentity(profile, overrides),
     store: createCacheStore(context),
     ...(overrides.flow ? { flow: overrides.flow } : {}),
+    ...(overrides.nonInteractive ? { nonInteractive: true } : {}),
     onDeviceCode: (prompt) => context.ui.deviceCode(prompt.verificationUri, prompt.userCode),
     onDebug: (message) => context.ui.debug(message),
     // Open first, announce second: openInBrowser() throws when nothing here
     // can open a URL, and "continue in your browser" would be a lie.
     openBrowser: async (url) => {
+      if (overrides.noBrowser) {
+        printSignInUrl(context.ui, url);
+        return;
+      }
       await openInBrowser(url, {
         browser: process.env['BROWSER'],
         onWarning: (message) => context.ui.warn(message),
@@ -157,6 +172,12 @@ export function createAuthenticator(
       context.ui.browserPrompt();
     },
   });
+}
+
+/** The --no-browser opener: validate, then hand the URL to a person. */
+export function printSignInUrl(ui: Ui, url: string, host: string = hostname()): void {
+  const signIn = remoteSignIn(url);
+  ui.remoteBrowserPrompt(signIn.url, signIn.port, host);
 }
 
 /** Read and parse a profile, with a readable error when the file is missing. */

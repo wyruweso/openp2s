@@ -133,6 +133,13 @@ Run `openp2s <command> --help` for options, or `man openp2s`.
 OpenP2S runs as your normal user. `sudo openp2s ...` is refused — it elevates
 only the two operations that need root.
 
+Without a terminal, for example from a desktop shortcut, `sudo` cannot ask for
+your password. Name a program that can, and pass `--askpass`:
+
+```bash
+SUDO_ASKPASS=/usr/bin/ssh-askpass openp2s connect azurevpnconfig.xml --askpass
+```
+
 ## How it works
 
 1. Parses your Azure VPN profile.
@@ -204,6 +211,29 @@ openp2s auth clear --all                # forget every cached session
 The session is cached in a file only you can read. To keep it in the system
 keyring instead, set `OPENP2S_TOKEN_STORE=keyring`, or `systemd-creds` on a
 machine with no desktop — see [docs/SECURITY.md](docs/SECURITY.md).
+
+### Running unattended
+
+A service has nobody to answer a sign-in prompt. Sign in once, as the user the
+service runs as, then connect with `--non-interactive`:
+
+```bash
+openp2s auth login azurevpnconfig.xml --no-browser
+openp2s connect azurevpnconfig.xml --non-interactive
+```
+
+`--no-browser` opens nothing. It prints the sign-in URL and an `ssh -L` command
+that forwards the loopback port the reply will arrive on, so you can finish the
+sign-in in a browser on the machine you are connecting from.
+
+`--non-interactive` renews the cached session silently and never starts a
+sign-in. When it cannot, it exits with 6 if someone has to sign in again, and 3
+if the failure may pass on its own (no network, Entra unavailable) - so a
+supervisor can retry on 3 and stop on 6. In a systemd unit,
+`RestartPreventExitStatus=6` does that.
+
+The service also needs `sudo` without a password. That makes its account equal to
+root ([docs/SECURITY.md](docs/SECURITY.md)), so use one that does nothing else.
 
 ## Split DNS
 

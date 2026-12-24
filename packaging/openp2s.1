@@ -120,6 +120,21 @@ the reply reaches a listener on 127.0.0.1 here, so a browser elsewhere cannot
 complete the sign-in. If no browser can be opened, the command fails rather
 than waiting.
 .PP
+.B openp2s auth login \-\-no\-browser
+is the exception. It opens nothing, and instead prints the sign-in URL, the
+loopback port the reply will arrive on, and an
+.B ssh \-L
+command that forwards that port from another machine. A browser there can
+then complete the sign-in, still bound to the verifier held here.
+.PP
+.B openp2s connect \-\-non\-interactive
+never starts a sign-in. It renews the cached session silently or fails: with
+exit status 6 when only a person signing in again can help, and 3 when the
+failure may clear on its own, such as Entra or the network being unreachable.
+It is meant for a service, whose session is created beforehand by running
+.B openp2s auth login
+as the same user.
+.PP
 .B \-\-auth device-code
 prints a code to enter on another device. It is the only flow that works with
 no local browser, and is opt-in: the device-code flow is susceptible to
@@ -153,6 +168,13 @@ OpenVPN bug can reach. It is still network administration, so a passwordless
 rule for
 .B setpriv
 amounts to a rule for root.
+.PP
+Per-link DNS is first attempted as you, without a password prompt. If the
+polkit policy of
+.BR systemd-resolved (8)
+allows it, no elevation is used; otherwise the call is refused and repeated
+through
+.BR sudo (8).
 .PP
 Running it as
 .B sudo openp2s
@@ -229,6 +251,13 @@ Host network state could not be configured, or could not be fully cleaned up.
 .B openp2s disconnect
 returns 5 when teardown left something behind, and keeps the session record so
 the attempt can be repeated.
+.TP
+.B 6
+A sign-in is needed and
+.B \-\-non\-interactive
+forbids starting one. Retrying will not help until someone runs
+.B openp2s auth login
+as the same user.
 .SH SEE ALSO
 .BR openvpn (8),
 .BR resolvectl (1),

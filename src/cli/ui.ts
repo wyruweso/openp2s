@@ -152,6 +152,26 @@ export class Ui {
   }
 
   /**
+   * The browser sign-in prompt for a browser on another machine.
+   *
+   * Not passed through redact(), which could cut a query parameter and leave a
+   * URL that cannot be opened. The URL redeems nothing; see remoteSignIn().
+   */
+  remoteBrowserPrompt(url: string, port: number, host: string): void {
+    const nl = ttyNl(process.stderr);
+    const out = (text: string): void => {
+      process.stderr.write(text);
+    };
+    out(nl);
+    out(`${style.bold}Sign in from a browser on another machine.${style.reset}${nl}${nl}`);
+    out(`1. Forward the reply port, on the machine with the browser:${nl}`);
+    out(`  ${style.cyan}ssh -L ${port}:127.0.0.1:${port} ${host}${style.reset}${nl}${nl}`);
+    out(`2. Open, in that machine's browser:${nl}`);
+    out(`  ${style.cyan}${url}${style.reset}${nl}${nl}`);
+    out(`${style.dim}Waiting for sign-in on 127.0.0.1:${port}...${style.reset}${nl}`);
+  }
+
+  /**
    * The device code prompt.
    *
    * Given its own block with blank lines around it because the user has to
