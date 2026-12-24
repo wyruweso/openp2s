@@ -641,6 +641,7 @@ export class Connection {
       const record: SessionRecord = {
         version: 1,
         profileName: existing?.profileName ?? profile.name,
+        profilePath: existing?.profilePath ?? this.options.profilePath,
         gateway: existing?.gateway ?? profile.gateway,
         openvpnPid: result.tunnelStopped ? undefined : tunnel?.pid,
         openvpnStartTime:
