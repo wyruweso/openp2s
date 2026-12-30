@@ -45,8 +45,8 @@
     "fast-check": "^5.0.1",
     "postject": "1.0.0-alpha.6",
     "prettier": "^3.10.3",
-    "snyk": "1.1309.1",
+    "snyk": "1.1310.0",
     "typescript": "^5.9.0",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   }
 }
