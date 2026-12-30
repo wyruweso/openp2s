@@ -35,18 +35,18 @@
   "dependencies": {
     "@azure/msal-node": "^7.2.4",
     "commander": "^15.1.0",
-    "fast-xml-parser": "^5.12.1"
+    "fast-xml-parser": "^5.12.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "esbuild": "0.28.2",
     "eslint": "^10.17.0",
     "fast-check": "^5.0.1",
     "postject": "1.0.0-alpha.6",
     "prettier": "^3.10.3",
-    "snyk": "1.1309.1",
+    "snyk": "1.1310.0",
     "typescript": "^5.9.0",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   }
 }
